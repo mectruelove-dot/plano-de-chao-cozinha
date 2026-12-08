@@ -1,6 +1,6 @@
 import { openDatabase, getAll, getOne, saveOne, deleteOne, seedIfEmpty, exportBackup, importBackup } from './db.js';
 import { DEFAULT_ROUTE_CATEGORIES, ROUTE_SEED, TASK_SEED } from './data.js';
-import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, normalizeRouteItem } from './model.js';
+import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, normalizeRouteItem, createLaunchBatch, normalizeLaunchHistory } from './model.js';
 import { shareFiles, downloadFile } from './photos.js';
 
 const ACTIVE_KEY = 'plano-cozinha-active-shift';
@@ -13,8 +13,10 @@ let currentView = 'shift';
 let routeFilter = 'Cozinha';
 let routeCategories = [...DEFAULT_ROUTE_CATEGORIES];
 let toastTimer;
+let projectionEditing = false;
 const routePhotoQueue = new Map();
 const taskPhotoQueue = new Map();
+const wastePhotoQueue = new Map();
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const shiftTypeLabel = type => type === 'day' ? 'Diurno' : 'Noturno';
@@ -36,6 +38,7 @@ async function saveShift(patch = {}) {
 async function loadActiveShift() {
   const id = localStorage.getItem(ACTIVE_KEY);
   activeShift = id ? await getOne(db, 'shifts', id) : null;
+  projectionEditing = false;
   if (id && !activeShift) localStorage.removeItem(ACTIVE_KEY);
 }
 
@@ -96,19 +99,35 @@ function inferPeakRange(projection = {}) {
   return '';
 }
 
+function projectionHasValues(projection = {}) {
+  return Object.values(projectionValues(projection)).some(value => String(value ?? '').trim() !== '');
+}
+
 function projectionFormMarkup(projection = {}) {
   const value = projectionValues(projection);
+  const isSaved = activeShift?.projectionSaved === true || projectionHasValues(projection);
+  if (isSaved && !projectionEditing) {
+    return `<section class="card projection-summary"><h2>Horário Pico</h2><div class="projection-readonly"><div><span>Hora</span><strong>${esc(value.peakRange || '—')}</strong></div><div><span>GC's Projetados</span><strong>${esc(value.gcs || '—')}</strong></div><div><span>Produtos Projetados</span><strong>${esc(value.products || '—')}</strong></div><div><span>Pessoas</span><strong>${esc(value.people || '—')}</strong></div></div><button type="button" id="editProjection" class="quiet small-button">Editar</button></section>`;
+  }
   const options = HOUR_BLOCKS.map(range => `<option value="${range}" ${value.peakRange === range ? 'selected' : ''}>${range}</option>`).join('');
   return `<form id="projectionForm" class="card projection-form">
     <h2>Horário Pico</h2>
     <div class="field"><label for="peakRange">Hora</label><select id="peakRange" name="peakRange"><option value="">Selecione</option>${options}</select></div>
     <div class="grid-2"><div class="field"><label for="projectedGcs">GC's Projetados</label><input id="projectedGcs" name="gcs" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.gcs)}"></div><div class="field"><label for="projectedProducts">Produtos Projetados</label><input id="projectedProducts" name="products" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.products)}"></div></div>
     <div class="field"><label for="projectedPeople">Pessoas</label><input id="projectedPeople" name="people" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.people)}"></div>
-    <button class="primary" type="submit">Salvar</button>
+    <div class="projection-actions"><button class="primary" type="submit">Salvar</button>${isSaved ? '<button type="button" id="cancelProjectionEdit" class="quiet">Cancelar</button>' : ''}</div>
   </form>`;
 }
 
 function bindProjectionForm() {
+  document.querySelector('#editProjection')?.addEventListener('click', () => {
+    projectionEditing = true;
+    render();
+  });
+  document.querySelector('#cancelProjectionEdit')?.addEventListener('click', () => {
+    projectionEditing = false;
+    render();
+  });
   document.querySelector('#projectionForm')?.addEventListener('submit', async event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -124,7 +143,8 @@ function bindProjectionForm() {
       people: String(form.get('people') || ''),
       peakStart: start ? `${start}:00` : '',
       peakEnd: end ? `${end}:00` : ''
-    } });
+    }, projectionSaved: true });
+    projectionEditing = false;
     showToast('Salvo.');
     render();
   });
@@ -133,7 +153,7 @@ function bindProjectionForm() {
 function render() {
   document.querySelectorAll('.nav-button').forEach(button => button.classList.toggle('active', button.dataset.view === currentView));
   if (currentView === 'shift') renderShift();
-  else if (currentView === 'kitchen') renderKitchen();
+  else if (currentView === 'kitchen') renderOperation();
   else if (currentView === 'routes') renderRoutes();
   else if (currentView === 'tasks') renderTasks();
   else renderHistory();
@@ -171,15 +191,87 @@ async function createShiftFromForm(event) {
   const record = createShiftRecord({ date: form.get('date'), type: form.get('type') });
   await saveOne(db, 'shifts', record);
   activeShift = record;
+  projectionEditing = false;
   localStorage.setItem(ACTIVE_KEY, record.id);
   showToast(`${shiftTypeLabel(record.type)} iniciado.`);
   currentView = 'shift';
   render();
 }
 
-async function renderKitchen() {
+function launchRowMarkup(kind, index) {
+  const id = `launch-${kind}-product-${index + 1}`;
+  return `<div class="launch-row" data-launch-row><div class="field launch-product-field"><label for="${id}">Produto ${index + 1}</label><input id="${id}" name="product" data-launch-name placeholder="Nome do produto"></div><div class="qty-stepper"><button type="button" class="icon-button" data-qty-step="-1" aria-label="Diminuir quantidade do produto ${index + 1}">−</button><label><span>Qtd.</span><input name="quantity" type="number" min="0" step="any" inputmode="decimal" value="0" aria-label="Quantidade do produto ${index + 1}"></label><button type="button" class="icon-button" data-qty-step="1" aria-label="Aumentar quantidade do produto ${index + 1}">+</button></div></div>`;
+}
+
+function launchHistoryMarkup(kind) {
+  const batches = normalizeLaunchHistory(activeShift?.[kind] || []);
+  if (!batches.length) return '<div class="empty launch-empty">Nenhum lançamento neste plantão.</div>';
+  return `<div class="launch-history"><h3>Histórico deste plantão</h3>${batches.map(batch => `<article class="launch-batch"><strong>${batch.createdAt ? `Lançado às ${esc(shortTimeLabel(batch.createdAt))}` : 'Registro antigo — horário não salvo'}</strong><div class="launch-batch-items">${batch.items.map(item => `<div class="row"><span>${esc(item.product)}</span><span>Qtd. ${esc(item.quantity)}</span></div>`).join('')}</div></article>`).join('')}</div>`;
+}
+
+function launchFormMarkup(kind) {
+  const title = kind === 'waste' ? 'Desperdício' : 'Breaks';
+  const rows = Array.from({ length: 3 }, (_, index) => launchRowMarkup(kind, index)).join('');
+  const photos = kind === 'waste' ? `<div class="waste-photo-tools"><label class="secondary small-button photo-picker">Tirar foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-waste-photo></label><button type="button" id="shareWastePhotos" class="secondary small-button" ${wastePhotoQueue.get(activeShift.id)?.length ? '' : 'disabled'}>Enviar foto${wastePhotoQueue.get(activeShift.id)?.length ? ` (${wastePhotoQueue.get(activeShift.id).length})` : ''}</button></div>${queuedPhotosMarkup(wastePhotoQueue, activeShift.id, 'waste')}` : '';
+  return `<section class="card launch-card"><h2>${title}</h2><form id="${kind}Form" class="launch-form"><div class="launch-rows" data-launch-rows="${kind}">${rows}</div><button class="primary wide-button" type="submit">Lançar</button></form>${photos}${launchHistoryMarkup(kind)}</section>`;
+}
+
+function bindDynamicNameRows(container, makeRow) {
+  if (!container) return;
+  container.addEventListener('input', event => {
+    const rows = [...container.querySelectorAll('[data-batch-name-row]')];
+    const lastInput = rows.at(-1)?.querySelector('[data-batch-name]');
+    if (event.target === lastInput && lastInput.value.trim()) container.insertAdjacentHTML('beforeend', makeRow(rows.length));
+  });
+}
+
+function bindLaunchForm(kind) {
+  const form = document.querySelector(`#${kind}Form`);
+  const rows = form?.querySelector('[data-launch-rows]');
+  if (!form || !rows) return;
+  rows.addEventListener('input', event => {
+    const lastRow = rows.querySelector('[data-launch-row]:last-child');
+    const lastName = lastRow?.querySelector('[data-launch-name]');
+    if (event.target === lastName && lastName.value.trim()) rows.insertAdjacentHTML('beforeend', launchRowMarkup(kind, rows.querySelectorAll('[data-launch-row]').length));
+  });
+  form.addEventListener('click', event => {
+    const button = event.target.closest('[data-qty-step]');
+    if (!button) return;
+    const input = button.parentElement.querySelector('input[name="quantity"]');
+    const next = Math.max(0, (Number(input.value) || 0) + Number(button.dataset.qtyStep));
+    input.value = String(Math.round(next * 100) / 100);
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const entered = [...form.querySelectorAll('[data-launch-row]')].map(row => ({
+      product: row.querySelector('[name="product"]').value.trim(),
+      quantity: row.querySelector('[name="quantity"]').value
+    })).filter(item => item.product);
+    if (!entered.length) { showToast('Informe ao menos um produto.'); return; }
+    if (entered.some(item => !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0)) { showToast('Informe uma quantidade maior que zero para cada produto.'); return; }
+    const batch = createLaunchBatch(entered, { id: makeLocalId(kind), createdAt: new Date().toISOString() });
+    const history = normalizeLaunchHistory(activeShift[kind] || []);
+    await saveShift({ [kind]: [...history, batch] });
+    showToast(`${kind === 'waste' ? 'Desperdício' : 'Breaks'} lançado.`);
+    renderOperation();
+  });
+}
+
+async function shareWastePhotos(shiftId) {
+  const photos = wastePhotoQueue.get(shiftId) || [];
+  if (!photos.length) return;
+  const result = await shareFiles(photos.map(photo => photo.file), 'Desperdício✅');
+  if (result.shared) {
+    wastePhotoQueue.delete(shiftId);
+    showToast('Compartilhamento aberto. Escolha o WhatsApp e o grupo.');
+    renderOperation();
+  } else if (result.cancelled) showToast('Compartilhamento cancelado; as fotos continuam na lista.');
+  else showToast('Não foi possível compartilhar em lote. Use ↓ para baixar fotos individualmente; a lista foi mantida.');
+}
+
+async function renderOperation() {
   if (!activeShift) {
-    main.innerHTML = `${pageHeading('Cozinha')}<section class="card empty-card"><button class="primary" data-view="shift">Começar plantão</button></section>`;
+    main.innerHTML = `${pageHeading('Operação')}<section class="card empty-card"><button class="primary" data-view="shift">Começar plantão</button></section>`;
     bindViewButtons();
     return;
   }
@@ -192,28 +284,21 @@ async function renderKitchen() {
   const visibleTasks = tasks.filter(task => task.active !== false);
   const taskDone = visibleTasks.filter(task => Number(activeShift.taskProgress?.[task.id]?.count) > 0).length;
   const projection = activeShift.projection || {};
-  const values = projectionValues(projection);
-  const waste = activeShift.waste || [];
-  main.innerHTML = `${pageHeading('Cozinha')}${projectionFormMarkup(projection)}
+  main.innerHTML = `${pageHeading('Operação')}${projectionFormMarkup(projection)}
     <div class="summary-grid"><button class="summary-card" data-view="routes"><span>Validades</span><strong>${routeDone}/${kitchenRoutes.length}</strong></button><button class="summary-card" data-view="tasks"><span>Tarefas</span><strong>${taskDone}/${visibleTasks.length}</strong></button></div>
     <section class="card shortcut-card"><div class="shortcut-grid"><button class="secondary" data-view="routes">Abrir rotas</button><button class="secondary" data-view="tasks">Abrir tarefas</button><button class="quiet" data-view="history">Histórico</button></div></section>
-    <section class="card waste-card"><h2>Desperdício</h2><form id="wasteForm" class="grid-2"><div class="field"><label for="wasteProduct">Produto</label><input id="wasteProduct" name="product" required placeholder="Produto"></div><div class="field"><label for="wasteQty">Quantidade</label><input id="wasteQty" name="quantity" type="number" min="0.01" step="0.01" inputmode="decimal" required placeholder="Qtd."></div><button class="primary wide-button" type="submit">Adicionar</button></form>
-    ${waste.length ? `<div class="list">${waste.map((item, index) => `<div class="list-item row"><div><strong>${esc(item.product)}</strong><div class="meta">${esc(item.quantity)}</div></div><button class="danger small-button" data-delete-waste="${index}" aria-label="Remover ${esc(item.product)}">Remover</button></div>`).join('')}</div>` : ''}</section>`;
+    ${launchFormMarkup('waste')}${launchFormMarkup('breaks')}`;
   bindProjectionForm();
   bindViewButtons();
-  document.querySelector('#wasteForm').addEventListener('submit', async event => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const next = [...(activeShift.waste || []), { product: String(form.get('product')).trim(), quantity: String(form.get('quantity')) }];
-    await saveShift({ waste: next });
-    renderKitchen();
-  });
-  document.querySelectorAll('[data-delete-waste]').forEach(button => button.addEventListener('click', async () => {
-    const next = [...(activeShift.waste || [])];
-    next.splice(Number(button.dataset.deleteWaste), 1);
-    await saveShift({ waste: next });
-    renderKitchen();
+  bindLaunchForm('waste');
+  bindLaunchForm('breaks');
+  document.querySelectorAll('[data-waste-photo]').forEach(input => input.addEventListener('change', () => {
+    appendPhotos(wastePhotoQueue, activeShift.id, input.files);
+    input.value = '';
+    renderOperation();
   }));
+  bindPhotoQueueActions(wastePhotoQueue, 'waste', renderOperation);
+  document.querySelector('#shareWastePhotos')?.addEventListener('click', () => shareWastePhotos(activeShift.id));
 }
 
 function noShiftCard() {
@@ -252,15 +337,18 @@ function categoryManagerMarkup() {
   return `<details class="card category-manager"><summary>Editar filtros</summary><form id="categoryForm" class="category-add"><input name="category" aria-label="Novo filtro" placeholder="Novo filtro" required><button class="secondary small-button" type="submit">Adicionar</button></form><div class="category-manager-list">${routeCategories.map(category => `<div class="row"><span>${esc(category)}</span><button type="button" class="icon-button remove-category" data-remove-category="${esc(category)}" aria-label="Remover filtro ${esc(category)}">×</button></div>`).join('')}</div></details>`;
 }
 
+function routeBatchNameRow(index) {
+  const id = `route-item-${index + 1}`;
+  return `<div class="batch-name-row" data-batch-name-row><label for="${id}">Item ${index + 1}</label><input id="${id}" name="names" data-batch-name placeholder="Nome do item"></div>`;
+}
+
 function routeFormMarkup(item = null) {
-  const selected = item?.areas?.length ? item.areas : [routeCategories.includes('Cozinha') ? 'Cozinha' : routeCategories[0]].filter(Boolean);
+  const selected = item?.areas?.length ? item.areas : [routeFilter !== ALL_AREAS ? routeFilter : routeCategories.includes('Cozinha') ? 'Cozinha' : routeCategories[0]].filter(Boolean);
   const areaChecks = routeCategories.map(area => `<label class="category-choice"><input type="checkbox" name="areas" value="${esc(area)}" ${selected.includes(area) ? 'checked' : ''}><span>${esc(area)}</span></label>`).join('');
   const detail = item?.locationDetail ? `<div class="legacy-location">Local existente: ${esc(item.locationDetail)}</div>` : '';
-  return `<form id="routeForm" class="stack"><input type="hidden" name="id" value="${esc(item?.id || '')}">
-    <div class="field"><label for="routeName">Nome do item</label><input id="routeName" name="name" required value="${esc(item?.name || '')}" placeholder="Nome do item"></div>
-    <fieldset class="field fieldset-clean"><legend>Área / local</legend><div class="category-checks">${areaChecks}</div>${detail}</fieldset>
-    <div class="field"><label for="routeNote">Observação</label><input id="routeNote" name="note" value="${esc(item?.note || '')}" placeholder="Opcional"></div>
-    <button class="primary" type="submit">${item ? 'Salvar' : 'Adicionar item'}</button>${item ? '<button class="danger" type="button" id="deleteRoute">Remover item</button>' : ''}</form>`;
+  const areaField = `<fieldset class="field fieldset-clean"><legend>Área / local</legend><div class="category-checks">${areaChecks}</div>${detail}</fieldset>`;
+  if (item) return `<form id="routeForm" class="stack"><input type="hidden" name="id" value="${esc(item.id)}"><div class="field"><label for="routeName">Nome do item</label><input id="routeName" name="name" required value="${esc(item.name || '')}" placeholder="Nome do item"></div>${areaField}<div class="field"><label for="routeNote">Observação</label><input id="routeNote" name="note" value="${esc(item.note || '')}" placeholder="Opcional"></div><button class="primary" type="submit">Salvar</button><button class="danger" type="button" id="deleteRoute">Remover item</button></form>`;
+  return `<form id="routeForm" class="stack"><div class="batch-name-list" data-route-name-list">${Array.from({ length: 3 }, (_, index) => routeBatchNameRow(index)).join('')}</div>${areaField}<div class="field"><label for="routeNote">Observação para os itens</label><input id="routeNote" name="note" placeholder="Opcional"></div><button class="primary" type="submit">Adicionar itens</button></form>`;
 }
 
 function queuedPhotosMarkup(queue, ownerId, kind) {
@@ -283,10 +371,11 @@ function removeQueuedPhoto(queue, ownerId, photoId) {
   else queue.delete(ownerId);
 }
 
-function bindPhotoQueueActions(queue, kind) {
+function bindPhotoQueueActions(queue, kind, rerender = null) {
+  const redraw = rerender || (() => kind === 'route' ? renderRoutes() : renderTasks());
   document.querySelectorAll(`[data-${kind}-photo-remove]`).forEach(button => button.addEventListener('click', () => {
     removeQueuedPhoto(queue, button.dataset[`${kind}PhotoRemove`], button.dataset.photoId);
-    if (kind === 'route') renderRoutes(); else renderTasks();
+    redraw();
   }));
   document.querySelectorAll(`[data-${kind}-photo-download]`).forEach(button => button.addEventListener('click', () => {
     const photo = (queue.get(button.dataset[`${kind}PhotoDownload`]) || []).find(item => item.id === button.dataset.photoId);
@@ -334,7 +423,8 @@ async function renderRoutes() {
       ${queuedPhotosMarkup(routePhotoQueue, item.id, 'route')}
       <div class="route-actions"><button type="button" class="quiet small-button" data-route-edit="${esc(item.id)}">Editar</button><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-route-photo="${esc(item.id)}"></label><button type="button" class="icon-button" data-route-up="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-route-down="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para baixo" ${index === visible.length - 1 ? 'disabled' : ''}>↓</button></div></article>`;
   }).join('');
-  main.innerHTML = `${pageHeading('Rota de Validade')}${filters}${runControls}<div class="route-share-row">${shareButton}</div>${categoryManagerMarkup()}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><details id="routeEditor" class="card editor-card"><summary>Adicionar item</summary>${routeFormMarkup()}</details>`;
+  main.innerHTML = `${pageHeading('Rota de Validade')}${filters}${runControls}<div class="route-share-row">${shareButton}</div>${categoryManagerMarkup()}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><details id="routeEditor" class="card editor-card"><summary>Adicionar itens</summary>${routeFormMarkup()}</details>`;
+  bindDynamicNameRows(document.querySelector('[data-route-name-list]'), routeBatchNameRow);
   bindViewButtons();
   document.querySelectorAll('[data-route-filter]').forEach(button => button.addEventListener('click', () => {
     routeFilter = button.dataset.routeFilter;
@@ -404,24 +494,24 @@ async function addRoute(event) {
   const areas = [...new Set(form.getAll('areas').map(value => String(value)))];
   if (!areas.length) { showToast('Escolha uma área/local.'); return; }
   const all = await getAll(db, 'routes');
-  const id = String(form.get('id') || makeLocalId('route'));
-  const existing = all.find(route => route.id === id);
-  const prior = existing ? normalizeRouteItem(existing) : {};
-  const item = {
-    ...(existing || {}),
-    id,
-    name: String(form.get('name') || '').trim(),
-    areas,
-    location: areas[0],
-    locationDetail: prior.locationDetail || '',
-    note: String(form.get('note') || '').trim(),
-    order: existing?.order ?? Math.max(0, ...all.map(route => Number(route.order) || 0)) + 10,
-    active: true,
-    editable: true,
-    createdAt: existing?.createdAt || new Date().toISOString()
-  };
-  await saveOne(db, 'routes', item);
-  showToast(existing ? 'Item atualizado.' : 'Item adicionado.');
+  const id = String(form.get('id') || '');
+  if (id) {
+    const existing = all.find(route => route.id === id);
+    if (!existing) { showToast('Este item não está mais disponível.'); return; }
+    const prior = normalizeRouteItem(existing);
+    const item = { ...existing, name: String(form.get('name') || '').trim(), areas, location: areas[0], locationDetail: prior.locationDetail || '', note: String(form.get('note') || '').trim(), active: true, editable: true };
+    if (!item.name) { showToast('Informe o nome do item.'); return; }
+    await saveOne(db, 'routes', item);
+    showToast('Item atualizado.');
+  } else {
+    const names = form.getAll('names').map(value => String(value || '').trim()).filter(Boolean);
+    if (!names.length) { showToast('Informe ao menos um item.'); return; }
+    const baseOrder = Math.max(all.length * 10, 0, ...all.map(route => Number(route.order) || 0));
+    const now = new Date().toISOString();
+    const note = String(form.get('note') || '').trim();
+    for (const [index, name] of names.entries()) await saveOne(db, 'routes', { id: makeLocalId('route'), name, areas, location: areas[0], locationDetail: '', note, order: baseOrder + (index + 1) * 10, active: true, editable: true, createdAt: now });
+    showToast(`${names.length} item(ns) adicionado(s).`);
+  }
   renderRoutes();
 }
 
@@ -454,11 +544,15 @@ async function moveRoute(id, delta) {
   renderRoutes();
 }
 
+function missionBatchRowMarkup(index) {
+  const titleId = `mission-title-${index + 1}`;
+  const noteId = `mission-note-${index + 1}`;
+  return `<div class="mission-batch-row" data-batch-name-row><div class="field"><label for="${titleId}">Missão ${index + 1}</label><input id="${titleId}" name="title" data-batch-name placeholder="Nome da missão"></div><div class="field"><label for="${noteId}">Observação</label><input id="${noteId}" name="note" placeholder="Opcional"></div></div>`;
+}
+
 function taskFormMarkup(task = null) {
-  return `<form id="taskForm" class="stack"><input type="hidden" name="id" value="${esc(task?.id || '')}">
-    <div class="field"><label for="taskTitle">Nome da tarefa</label><input id="taskTitle" name="title" required value="${esc(task?.title || '')}" placeholder="Nome da missão"></div>
-    <div class="field"><label for="taskNote">Observação</label><textarea id="taskNote" name="note" placeholder="Opcional">${esc(task?.note || '')}</textarea></div>
-    <button class="primary" type="submit">${task ? 'Salvar' : 'Adicionar missão'}</button>${task ? '<button type="button" id="deleteTaskEdit" class="danger">Remover missão</button>' : ''}</form>`;
+  if (task) return `<form id="taskForm" class="stack"><input type="hidden" name="id" value="${esc(task.id)}"><div class="field"><label for="taskTitle">Nome da tarefa</label><input id="taskTitle" name="title" required value="${esc(task.title || '')}" placeholder="Nome da missão"></div><div class="field"><label for="taskNote">Observação</label><textarea id="taskNote" name="note" placeholder="Opcional">${esc(task.note || '')}</textarea></div><button class="primary" type="submit">Salvar</button><button type="button" id="deleteTaskEdit" class="danger">Remover missão</button></form>`;
+  return `<form id="taskForm" class="stack"><div class="mission-batch-list" data-mission-name-list>${Array.from({ length: 3 }, (_, index) => missionBatchRowMarkup(index)).join('')}</div><button class="primary" type="submit">Adicionar missões</button></form>`;
 }
 
 function taskPhotoShareButton(taskId) {
@@ -476,11 +570,13 @@ async function renderTasks() {
   const progress = activeShift.taskProgress || {};
   const cards = tasks.map(task => {
     const done = Number(progress[task.id]?.count) > 0;
-    return `<article class="task-card"><label class="task-check-row"><input class="task-checkbox" type="checkbox" data-task-check="${esc(task.id)}" ${done ? 'checked' : ''}><span class="checkmark" aria-hidden="true"></span><strong>${esc(task.title)}</strong></label>
+    return `<article class="task-card" data-task-card="${esc(task.id)}"><div class="task-card-header"><label class="task-check-row"><input class="task-checkbox" type="checkbox" data-task-check="${esc(task.id)}" ${done ? 'checked' : ''}><span class="checkmark" aria-hidden="true"></span><strong>${esc(task.title)}</strong></label><button type="button" class="task-drag-handle" data-task-drag aria-label="Arrastar ${esc(task.title)} para ordenar">↕</button></div>
       ${task.note ? `<p class="task-note">${esc(task.note)}</p>` : ''}${queuedPhotosMarkup(taskPhotoQueue, task.id, 'task')}
       <div class="task-actions"><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-task-photo="${esc(task.id)}"></label>${taskPhotoShareButton(task.id)}<button type="button" class="quiet small-button" data-task-edit="${esc(task.id)}">Editar</button><button type="button" class="danger small-button" data-task-delete="${esc(task.id)}">Remover</button></div></article>`;
   }).join('');
-  main.innerHTML = `${pageHeading('Tarefas')}<div class="task-list">${cards || '<div class="empty">Nenhuma missão.</div>'}</div><details id="taskEditor" class="card editor-card"><summary>Adicionar missão</summary>${taskFormMarkup()}</details>`;
+  main.innerHTML = `${pageHeading('Tarefas')}<p class="drag-hint">Segure a alça ↕ e arraste para reordenar as missões.</p><div class="task-list">${cards || '<div class="empty">Nenhuma missão.</div>'}</div><details id="taskEditor" class="card editor-card"><summary>Adicionar missão</summary>${taskFormMarkup()}</details>`;
+  bindDynamicNameRows(document.querySelector('[data-mission-name-list]'), missionBatchRowMarkup);
+  bindTaskReordering(document.querySelector('.task-list'));
   document.querySelector('#taskForm').addEventListener('submit', addTask);
   document.querySelectorAll('[data-task-check]').forEach(input => input.addEventListener('change', () => setTaskDone(input.dataset.taskCheck, input.checked)));
   document.querySelectorAll('[data-task-photo]').forEach(input => input.addEventListener('change', () => {
@@ -488,7 +584,7 @@ async function renderTasks() {
     input.value = '';
     renderTasks();
   }));
-  bindPhotoQueueActions(taskPhotoQueue, 'task');
+  bindPhotoQueueActions(taskPhotoQueue, 'task', renderTasks);
   document.querySelectorAll('[data-task-photo-share]').forEach(button => button.addEventListener('click', () => shareTaskPhotos(button.dataset.taskPhotoShare)));
   document.querySelectorAll('[data-task-edit]').forEach(button => button.addEventListener('click', () => editTask(button.dataset.taskEdit)));
   document.querySelectorAll('[data-task-delete]').forEach(button => button.addEventListener('click', () => removeTask(button.dataset.taskDelete)));
@@ -502,26 +598,75 @@ async function setTaskDone(id, checked) {
   renderTasks();
 }
 
+function bindTaskReordering(list) {
+  if (!list) return;
+  let draggedCard = null;
+  let activeHandle = null;
+  let moved = false;
+  const finishDrag = async () => {
+    if (!draggedCard) return;
+    draggedCard.classList.remove('dragging');
+    draggedCard = null;
+    activeHandle = null;
+    if (!moved) return;
+    const cards = [...list.querySelectorAll('[data-task-card]')];
+    const storedTasks = await getAll(db, 'tasks');
+    const taskById = new Map(storedTasks.map(task => [task.id, task]));
+    await Promise.all(cards.map((card, index) => {
+      const task = taskById.get(card.dataset.taskCard);
+      return task ? saveOne(db, 'tasks', { ...task, order: (index + 1) * 10 }) : Promise.resolve();
+    }));
+    showToast('Ordem das missões salva.');
+  };
+  list.querySelectorAll('[data-task-drag]').forEach(handle => {
+    handle.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      event.preventDefault();
+      draggedCard = handle.closest('[data-task-card]');
+      activeHandle = handle;
+      moved = false;
+      draggedCard?.classList.add('dragging');
+      handle.setPointerCapture(event.pointerId);
+    });
+    handle.addEventListener('pointermove', event => {
+      if (!draggedCard || activeHandle !== handle) return;
+      const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-task-card]');
+      if (!target || target === draggedCard) return;
+      const rect = target.getBoundingClientRect();
+      const insertBeforeTarget = event.clientY < rect.top + rect.height / 2;
+      const nextSibling = insertBeforeTarget ? target : target.nextElementSibling;
+      if (nextSibling !== draggedCard) {
+        list.insertBefore(draggedCard, nextSibling);
+        moved = true;
+      }
+    });
+    handle.addEventListener('pointerup', finishDrag);
+    handle.addEventListener('pointercancel', finishDrag);
+  });
+}
+
 async function addTask(event) {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
-  const id = String(form.get('id') || makeLocalId('task'));
-  const existing = await getOne(db, 'tasks', id);
+  const id = String(form.get('id') || '');
   const all = await getAll(db, 'tasks');
-  const task = {
-    ...(existing || {}),
-    id,
-    title: String(form.get('title') || '').trim(),
-    note: String(form.get('note') || '').trim(),
-    type: 'check',
-    maxPerShift: 1,
-    active: true,
-    editable: true,
-    order: existing?.order ?? Math.max(0, ...all.map(item => Number(item.order) || 0)) + 10,
-    createdAt: existing?.createdAt || new Date().toISOString()
-  };
-  await saveOne(db, 'tasks', task);
-  showToast(existing ? 'Missão atualizada.' : 'Missão adicionada.');
+  if (id) {
+    const existing = await getOne(db, 'tasks', id);
+    if (!existing) { showToast('Esta missão não está mais disponível.'); return; }
+    const title = String(form.get('title') || '').trim();
+    if (!title) { showToast('Informe o nome da missão.'); return; }
+    await saveOne(db, 'tasks', { ...existing, title, note: String(form.get('note') || '').trim(), active: true, editable: true });
+    showToast('Missão atualizada.');
+  } else {
+    const titles = form.getAll('title').map(value => String(value || '').trim());
+    const notes = form.getAll('note');
+    const entries = titles.map((title, index) => ({ title, note: String(notes[index] || '').trim() })).filter(entry => entry.title);
+    if (!entries.length) { showToast('Informe ao menos uma missão.'); return; }
+    const baseOrder = Math.max(0, ...all.map(item => Number(item.order) || 0));
+    const now = new Date().toISOString();
+    for (const [index, entry] of entries.entries()) await saveOne(db, 'tasks', { id: makeLocalId('task'), ...entry, type: 'check', maxPerShift: 1, active: true, editable: true, order: baseOrder + (index + 1) * 10, createdAt: now });
+    showToast(`${entries.length} missão(ões) adicionada(s).`);
+  }
   renderTasks();
 }
 
@@ -591,6 +736,7 @@ async function renderHistory() {
     const shift = await getOne(db, 'shifts', button.dataset.openShift);
     if (!shift) return;
     activeShift = shift;
+    projectionEditing = false;
     localStorage.setItem(ACTIVE_KEY, shift.id);
     currentView = 'shift';
     render();

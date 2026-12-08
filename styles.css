@@ -142,3 +142,50 @@ button:disabled { cursor: default; opacity: .48; }
   .topbar { position: relative; }
   .bottom-nav { bottom: 18px; border-radius: 0 0 22px 22px; }
 }
+.projection-summary { border-left: 4px solid var(--red); }
+.projection-readonly { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; user-select: none; }
+.projection-readonly > div { display: grid; gap: 3px; min-height: 55px; padding: 8px; border-radius: 9px; background: #f8f5f3; }
+.projection-readonly span { color: var(--muted); font-size: 10px; }
+.projection-readonly strong { font-size: 14px; }
+.projection-summary > button { margin-top: 9px; }
+.projection-actions { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.projection-actions .primary { min-width: 0; }
+.launch-card { margin-top: 14px; }
+.launch-form { display: grid; gap: 10px; }
+.launch-rows { display: grid; gap: 7px; }
+.launch-row { display: grid; grid-template-columns: minmax(0, 1fr) 136px; align-items: end; gap: 7px; padding: 7px 0; border-bottom: 1px solid #f0ecea; }
+.launch-product-field { min-width: 0; margin: 0; }
+.launch-product-field input { min-width: 0; }
+.qty-stepper { display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; align-items: end; gap: 3px; }
+.qty-stepper .icon-button { min-width: 34px; width: 34px; min-height: 42px; padding: 5px; font-size: 18px; }
+.qty-stepper label { display: grid; gap: 3px; min-width: 0; text-align: center; }
+.qty-stepper label span { color: var(--muted); font-size: 10px; font-weight: 700; }
+.qty-stepper input { width: 100%; min-width: 0; min-height: 42px; border: 1px solid #d9cfcd; border-radius: 9px; padding: 6px 4px; text-align: center; }
+.launch-history { display: grid; gap: 8px; margin-top: 14px; }
+.launch-history h3 { margin: 0; font-size: 13px; }
+.launch-batch { padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #fcfaf9; }
+.launch-batch > strong { display: block; margin-bottom: 6px; font-size: 11px; }
+.launch-batch-items { display: grid; gap: 5px; }
+.launch-batch-items .row { font-size: 11px; }
+.launch-empty { padding: 13px; }
+.waste-photo-tools { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.waste-photo-tools > * { flex: 1; }
+.batch-name-list, .mission-batch-list { display: grid; gap: 8px; }
+.batch-name-row { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 8px; }
+.batch-name-row label { font-size: 12px; font-weight: 700; color: #4c4647; }
+.batch-name-row input { width: 100%; min-width: 0; min-height: 44px; border: 1px solid #d9cfcd; border-radius: 10px; background: #fff; padding: 9px 11px; color: var(--ink); }
+.batch-name-row input:focus { border-color: var(--red); outline: none; box-shadow: 0 0 0 3px rgba(139, 30, 45, .12); }
+.mission-batch-row { padding-bottom: 7px; border-bottom: 1px solid #f0ecea; }
+.mission-batch-row .field { margin: 5px 0; }
+.task-card-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.task-check-row { min-width: 0; flex: 1; }
+.task-check-row strong { overflow-wrap: anywhere; }
+.task-drag-handle { flex: 0 0 42px; width: 42px; min-height: 42px; border: 1px solid var(--line); border-radius: 10px; background: #f7f4f2; color: #5c5354; font-size: 20px; cursor: grab; touch-action: none; user-select: none; }
+.task-drag-handle:active { cursor: grabbing; }
+.task-card.dragging { opacity: .5; border-color: var(--red); }
+.drag-hint { margin: 0 2px; color: var(--muted); font-size: 11px; }
+@media (max-width: 350px) {
+  .launch-row { grid-template-columns: minmax(0, 1fr) 126px; gap: 5px; }
+  .qty-stepper { grid-template-columns: 30px minmax(0, 1fr) 30px; gap: 2px; }
+  .qty-stepper .icon-button { min-width: 30px; width: 30px; }
+}

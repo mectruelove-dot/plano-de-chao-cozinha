@@ -48,6 +48,38 @@ export function shortTimeLabel(iso) {
   return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 }
 
+export function normalizeLaunchHistory(value) {
+  if (!Array.isArray(value) || value.length === 0) return [];
+  const batches = [];
+  const legacyItems = [];
+  for (const record of value) {
+    if (record && Array.isArray(record.items)) {
+      batches.push({
+        ...record,
+        id: String(record.id || `launch-${batches.length + 1}`),
+        createdAt: String(record.createdAt || ''),
+        items: record.items.filter(item => item && typeof item === 'object').map(item => ({
+          ...item,
+          product: String(item.product || '').trim(),
+          quantity: item.quantity ?? ''
+        })).filter(item => item.product)
+      });
+    } else if (record && typeof record === 'object' && String(record.product || '').trim()) {
+      legacyItems.push({ product: String(record.product).trim(), quantity: record.quantity ?? '' });
+    }
+  }
+  if (legacyItems.length) batches.unshift({ id: 'legacy-launches', createdAt: '', items: legacyItems });
+  return batches;
+}
+
+export function createLaunchBatch(items, { id = `launch-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`, createdAt = new Date().toISOString() } = {}) {
+  const validItems = Array.from(items || []).map(item => ({
+    product: String(item?.product || '').trim(),
+    quantity: Number(item?.quantity)
+  })).filter(item => item.product && Number.isFinite(item.quantity) && item.quantity > 0);
+  return { id, createdAt, items: validItems };
+}
+
 export function createShiftRecord({ date, type, id = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`, createdAt = new Date().toISOString() }) {
   if (!date || !['day', 'night'].includes(type)) throw new Error('Informe a data e escolha Diurno ou Noturno.');
   const typeLabel = type === 'day' ? 'Diurno' : 'Noturno';
@@ -59,11 +91,13 @@ export function createShiftRecord({ date, type, id = globalThis.crypto?.randomUU
     createdAt,
     updatedAt: createdAt,
     projection: { peakRange: '', gcs: '', clients: '', products: '', people: '', peakStart: '', peakEnd: '' },
+    projectionSaved: false,
     routeChecks: {},
     routeRuns: [],
     routeRunSelection: {},
     taskProgress: {},
     waste: [],
+    breaks: [],
     notes: ''
   };
 }
