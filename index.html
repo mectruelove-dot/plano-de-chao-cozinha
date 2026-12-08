@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#8b1e2d">
+  <meta name="description" content="Plano de chão pessoal para organizar plantões da Cozinha.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+  <title>Plano de Chão · Cozinha</title>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">P</span><div><strong>PLANO DE CHÃO</strong><small>COZINHA</small></div></div>
+      <span id="networkBadge" class="network-badge" aria-live="polite">Offline pronto</span>
+    </header>
+    <main id="appMain" class="app-main" tabindex="-1" aria-live="polite"></main>
+    <nav class="bottom-nav" aria-label="Navegação principal">
+      <button type="button" data-view="shift" class="nav-button active"><span aria-hidden="true">◷</span><small>Plantão</small></button>
+      <button type="button" data-view="kitchen" class="nav-button"><span aria-hidden="true">▦</span><small>Cozinha</small></button>
+      <button type="button" data-view="routes" class="nav-button"><span aria-hidden="true">✓</span><small>Rotas</small></button>
+      <button type="button" data-view="tasks" class="nav-button"><span aria-hidden="true">☷</span><small>Tarefas</small></button>
+      <button type="button" data-view="history" class="nav-button"><span aria-hidden="true">▤</span><small>Histórico</small></button>
+    </nav>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

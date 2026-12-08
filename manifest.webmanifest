@@ -1,0 +1,13 @@
+{
+  "id": "./",
+  "name": "Plano de Chão — Cozinha",
+  "short_name": "Cozinha",
+  "description": "Organização pessoal dos plantões da Cozinha.",
+  "lang": "pt-BR",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f2ef",
+  "theme_color": "#8b1e2d",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
