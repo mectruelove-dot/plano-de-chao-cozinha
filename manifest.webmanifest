@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Plano de Chão — Cozinha",
-  "short_name": "Cozinha",
-  "description": "Organização pessoal dos plantões da Cozinha.",
+  "name": "Plano de Chão",
+  "short_name": "Plano de Chão",
+  "description": "Organizador pessoal de plantões.",
   "lang": "pt-BR",
   "start_url": "./",
   "scope": "./",

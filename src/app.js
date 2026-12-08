@@ -1,37 +1,30 @@
 import { openDatabase, getAll, getOne, saveOne, deleteOne, seedIfEmpty, exportBackup, importBackup } from './db.js';
-import { ROUTE_SEED, TASK_SEED } from './data.js';
-import { createShiftRecord, localDateISO, dateLabel, filterRouteItems } from './model.js';
-import { shareFiles, downloadFiles } from './photos.js';
+import { DEFAULT_ROUTE_CATEGORIES, ROUTE_SEED, TASK_SEED } from './data.js';
+import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, normalizeRouteItem } from './model.js';
+import { shareFiles, downloadFile } from './photos.js';
 
 const ACTIVE_KEY = 'plano-cozinha-active-shift';
+const ALL_AREAS = '__all__';
 const main = document.querySelector('#appMain');
 const toastEl = document.querySelector('#toast');
 let db;
 let activeShift = null;
 let currentView = 'shift';
-let routeFilter = 'kitchen';
-let pendingEvidence = [];
+let routeFilter = 'Cozinha';
+let routeCategories = [...DEFAULT_ROUTE_CATEGORIES];
 let toastTimer;
+const routePhotoQueue = new Map();
+const taskPhotoQueue = new Map();
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const shiftTypeLabel = type => type === 'day' ? 'Diurno' : 'Noturno';
-const shortTime = iso => iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
 const makeLocalId = prefix => `${prefix}-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
-
-function routeCheckSummary(item, record = {}) {
-  const total = Math.max(1, Number(item.checksPerShift) || 1);
-  const checks = Array.from({ length: total }, (_, index) => record.checks?.[index]?.status || (index === 0 ? record.status || 'pending' : 'pending'));
-  const completed = checks.filter(status => status !== 'pending').length;
-  const status = checks.includes('issue') ? 'issue' : checks.includes('adjusted') ? 'adjusted' : completed === 0 ? 'pending' : completed < total ? 'partial' : 'ok';
-  const label = status === 'pending' ? 'Pendente' : status === 'partial' ? `${completed}/${total} conferida(s)` : status === 'issue' ? 'Problema' : status === 'adjusted' ? 'Ajustado' : 'Conforme';
-  return { total, checks, completed, status, label };
-}
 
 function showToast(message) {
   toastEl.textContent = message;
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2800);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3000);
 }
 
 async function saveShift(patch = {}) {
@@ -46,20 +39,95 @@ async function loadActiveShift() {
   if (id && !activeShift) localStorage.removeItem(ACTIVE_KEY);
 }
 
+async function loadCategories() {
+  const setting = await getOne(db, 'settings', 'route-categories');
+  routeCategories = Array.isArray(setting?.value) ? [...setting.value] : [...DEFAULT_ROUTE_CATEGORIES];
+  if (routeFilter !== ALL_AREAS && !routeCategories.includes(routeFilter)) routeFilter = routeCategories[0] || ALL_AREAS;
+}
+
+async function saveCategories(next) {
+  routeCategories = [...new Set(next.map(value => String(value).trim()).filter(Boolean))];
+  await saveOne(db, 'settings', { id: 'route-categories', value: routeCategories });
+}
+
+function pageHeading(title) {
+  return `<h1 class="page-title">${esc(title)}</h1>`;
+}
+
 function navTo(view) {
   currentView = view;
-  pendingEvidence = view === 'routes' ? pendingEvidence : pendingEvidence;
   document.querySelectorAll('.nav-button').forEach(button => button.classList.toggle('active', button.dataset.view === view));
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function pageHeading(title, subtitle) {
-  return `<div class="eyebrow">Plano de chão · Cozinha</div><h1 class="page-title">${title}</h1><p class="page-subtitle">${subtitle}</p>`;
+function bindViewButtons() {
+  document.querySelectorAll('[data-view]').forEach(button => {
+    if (button.classList.contains('nav-button')) return;
+    button.addEventListener('click', () => navTo(button.dataset.view));
+  });
 }
 
-function noShiftCard() {
-  return `<section class="card"><h2>Abra um plantão primeiro</h2><p>Escolha Diurno ou Noturno para começar um registro novo. Os plantões anteriores ficam guardados no Histórico.</p><button class="primary" data-action="go-shift">Ir para Plantão</button></section>`;
+function shiftFormMarkup() {
+  return `<form id="newShiftForm" class="card stack">
+    <div class="field"><label for="shiftDate">Data do plantão</label><input id="shiftDate" name="date" type="date" value="${localDateISO()}" required></div>
+    <fieldset class="field fieldset-clean"><legend>Tipo do plantão</legend><div class="segmented"><label><input type="radio" name="type" value="day" required> Diurno</label><label><input type="radio" name="type" value="night"> Noturno</label></div></fieldset>
+    <button class="primary" type="submit">Iniciar plantão</button>
+  </form>`;
+}
+
+function projectionValues(projection = {}) {
+  return {
+    peakRange: projection.peakRange || inferPeakRange(projection),
+    gcs: projection.gcs ?? projection.clients ?? '',
+    products: projection.products ?? '',
+    people: projection.people ?? ''
+  };
+}
+
+function inferPeakRange(projection = {}) {
+  const start = String(projection.peakStart || '').slice(0, 2);
+  const end = String(projection.peakEnd || '').slice(0, 2);
+  if (start && end) {
+    const candidate = `${start} - ${end}`;
+    if (HOUR_BLOCKS.includes(candidate)) return candidate;
+  }
+  if (start) return HOUR_BLOCKS[Number(start)] || '';
+  return '';
+}
+
+function projectionFormMarkup(projection = {}) {
+  const value = projectionValues(projection);
+  const options = HOUR_BLOCKS.map(range => `<option value="${range}" ${value.peakRange === range ? 'selected' : ''}>${range}</option>`).join('');
+  return `<form id="projectionForm" class="card projection-form">
+    <h2>Horário Pico</h2>
+    <div class="field"><label for="peakRange">Hora</label><select id="peakRange" name="peakRange"><option value="">Selecione</option>${options}</select></div>
+    <div class="grid-2"><div class="field"><label for="projectedGcs">GC's Projetados</label><input id="projectedGcs" name="gcs" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.gcs)}"></div><div class="field"><label for="projectedProducts">Produtos Projetados</label><input id="projectedProducts" name="products" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.products)}"></div></div>
+    <div class="field"><label for="projectedPeople">Pessoas</label><input id="projectedPeople" name="people" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.people)}"></div>
+    <button class="primary" type="submit">Salvar</button>
+  </form>`;
+}
+
+function bindProjectionForm() {
+  document.querySelector('#projectionForm')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const peakRange = String(form.get('peakRange') || '');
+    const [start = '', end = ''] = peakRange.split(' - ');
+    const gcs = String(form.get('gcs') || '');
+    await saveShift({ projection: {
+      ...(activeShift.projection || {}),
+      peakRange,
+      gcs,
+      clients: gcs,
+      products: String(form.get('products') || ''),
+      people: String(form.get('people') || ''),
+      peakStart: start ? `${start}:00` : '',
+      peakEnd: end ? `${end}:00` : ''
+    } });
+    showToast('Salvo.');
+    render();
+  });
 }
 
 function render() {
@@ -71,51 +139,30 @@ function render() {
   else renderHistory();
 }
 
-function shiftFormMarkup() {
-  return `<form id="newShiftForm" class="card stack">
-    <div><span class="eyebrow">Novo registro</span><h2 style="margin:5px 0 2px">Começar plantão</h2><p>Um novo registro não apaga os anteriores.</p></div>
-    <div class="field"><label for="shiftDate">Data do plantão</label><input id="shiftDate" name="date" type="date" value="${localDateISO()}" required></div>
-    <fieldset class="field" style="border:0;padding:0;margin:0"><legend style="font-size:12px;font-weight:700;margin-bottom:7px">Tipo de plantão</legend><div class="segmented"><label><input type="radio" name="type" value="day" required> Diurno</label><label><input type="radio" name="type" value="night"> Noturno</label></div></fieldset>
-    <button class="primary" type="submit">Iniciar plantão</button>
-  </form>`;
-}
-
 function renderShift() {
   if (!activeShift) {
-    main.innerHTML = `${pageHeading('Plantão', 'Abra um registro novo para hoje. Cada plantão fica salvo pela data e pelo turno.')}${shiftFormMarkup()}<section class="notice info">O app ainda não publica nem sincroniza entre aparelhos. Seus dados ficam neste celular; faça backup manual pelo Histórico.</section>`;
+    main.innerHTML = shiftFormMarkup();
     document.querySelector('#newShiftForm').addEventListener('submit', createShiftFromForm);
     return;
   }
-  const p = activeShift.projection || {};
-  main.innerHTML = `${pageHeading('Plantão', 'Seu registro atual; os relatórios impressos continuam sendo a fonte das projeções e dos tempos.')}
-    ${activeShift.date < localDateISO() ? `<section class="notice warn">Este plantão é de ${dateLabel(activeShift.date)}. Para começar hoje sem apagar o anterior, toque em “Novo plantão”.</section>` : ''}
-    <section class="card"><div class="row"><div><span class="eyebrow">Em andamento</span><h2 style="margin:5px 0">${esc(activeShift.title)}</h2><p>Iniciado às ${shortTime(activeShift.createdAt)}</p></div><span class="tag good">${shiftTypeLabel(activeShift.type)}</span></div><div class="action-row" style="margin-top:13px"><button class="secondary" data-action="new-shift">Novo plantão</button><button class="quiet" data-action="finish-shift">Encerrar</button></div></section>
-    <form id="projectionForm" class="card"><span class="eyebrow">Relatório impresso · semana -1</span><h2 style="margin-top:5px">Projeção do pico</h2><p>Anote o que você consultou no relatório. Isso não atualiza a folha A4 do chart.</p>
-      <div class="grid-2"><div class="field"><label for="peakStart">Início do pico</label><input id="peakStart" name="peakStart" type="time" value="${esc(p.peakStart)}"></div><div class="field"><label for="peakEnd">Fim do pico</label><input id="peakEnd" name="peakEnd" type="time" value="${esc(p.peakEnd)}"></div></div>
-      <div class="grid-2"><div class="field"><label for="projectedClients">Clientes projetados</label><input id="projectedClients" name="clients" type="number" inputmode="numeric" min="0" placeholder="Número" value="${esc(p.clients)}"></div><div class="field"><label for="projectedProducts">Produtos/sanduíches</label><input id="projectedProducts" name="products" type="number" inputmode="numeric" min="0" placeholder="Número" value="${esc(p.products)}"></div></div>
-      <button class="primary" type="submit">Salvar projeção</button></form>
-    <section class="card"><h2>Atalhos do plantão</h2><div class="grid-2"><button class="secondary" data-view="routes">Abrir rotas</button><button class="secondary" data-view="tasks">Ver tarefas</button></div><div class="divider"></div><button class="quiet" data-view="kitchen" style="width:100%">Resumo da Cozinha</button></section>
-    <p class="footer-note">Chart e tempos: relatório impresso + seus registros manuais e mensagens pelo WhatsApp.</p>`;
-  document.querySelector('#projectionForm').addEventListener('submit', async event => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    await saveShift({ projection: { peakStart: form.get('peakStart'), peakEnd: form.get('peakEnd'), clients: form.get('clients'), products: form.get('products') } });
-    showToast('Projeção salva neste celular.');
-    render();
-  });
-  document.querySelector('[data-action="new-shift"]').addEventListener('click', () => {
-    main.innerHTML = `${pageHeading('Novo plantão', 'O plantão atual será mantido no histórico.')}${shiftFormMarkup()}<button class="quiet" data-action="cancel-new" style="width:100%">Voltar ao plantão atual</button>`;
+  main.innerHTML = `<section class="card shift-card"><div><strong>${esc(activeShift.title)}</strong><span>${shiftTypeLabel(activeShift.type)}</span></div><div class="action-row"><button type="button" class="secondary small-button" data-action="new-shift">Novo plantão</button><button type="button" class="quiet small-button" data-action="finish-shift">Encerrar</button></div></section>${projectionFormMarkup(activeShift.projection)}`;
+  bindProjectionForm();
+  bindShiftActions();
+}
+
+function bindShiftActions() {
+  document.querySelector('[data-action="new-shift"]')?.addEventListener('click', () => {
+    main.innerHTML = `${shiftFormMarkup()}<button type="button" class="quiet back-button" data-action="cancel-new">Voltar</button>`;
     document.querySelector('#newShiftForm').addEventListener('submit', createShiftFromForm);
-    document.querySelector('[data-action="cancel-new"]').addEventListener('click', render);
+    document.querySelector('[data-action="cancel-new"]').addEventListener('click', renderShift);
   });
-  document.querySelector('[data-action="finish-shift"]').addEventListener('click', () => {
-    if (!confirm('Encerrar o plantão atual? O registro continuará no Histórico.')) return;
+  document.querySelector('[data-action="finish-shift"]')?.addEventListener('click', () => {
+    if (!confirm('Encerrar este plantão?')) return;
     localStorage.removeItem(ACTIVE_KEY);
     activeShift = null;
-    showToast('Plantão encerrado e guardado no Histórico.');
-    render();
+    showToast('Plantão encerrado.');
+    renderShift();
   });
-  document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => navTo(button.dataset.view)));
 }
 
 async function createShiftFromForm(event) {
@@ -125,296 +172,454 @@ async function createShiftFromForm(event) {
   await saveOne(db, 'shifts', record);
   activeShift = record;
   localStorage.setItem(ACTIVE_KEY, record.id);
-  pendingEvidence = [];
-  showToast(`Plantão ${shiftTypeLabel(record.type)} iniciado.`);
+  showToast(`${shiftTypeLabel(record.type)} iniciado.`);
   currentView = 'shift';
   render();
 }
 
 async function renderKitchen() {
-  if (!activeShift) { main.innerHTML = `${pageHeading('Cozinha', 'Resumo e registros do plantão.')}${noShiftCard()}`; bindGoShift(); return; }
-  const routes = await getAll(db, 'routes');
+  if (!activeShift) {
+    main.innerHTML = `${pageHeading('Cozinha')}<section class="card empty-card"><button class="primary" data-view="shift">Começar plantão</button></section>`;
+    bindViewButtons();
+    return;
+  }
+  const routes = (await getAll(db, 'routes')).map(normalizeRouteItem);
   const tasks = await getAll(db, 'tasks');
-  const visibleRoutes = filterRouteItems(routes, 'kitchen');
-  const checks = activeShift.routeChecks || {};
-  const completeRoutes = visibleRoutes.filter(item => routeCheckSummary(item, checks[item.id]).completed === routeCheckSummary(item, checks[item.id]).total).length;
-  const progress = activeShift.taskProgress || {};
-  const visibleTasks = tasks.filter(task => task.appliesTo === 'all' || task.appliesTo === activeShift.type);
-  const tasksDone = visibleTasks.filter(task => (progress[task.id]?.count || 0) >= (task.maxPerShift || 1)).length;
-  const p = activeShift.projection || {};
+  const kitchenRoutes = filterRouteItems(routes, 'Cozinha');
+  const runs = (activeShift.routeRuns || []).filter(run => run.area === 'Cozinha').sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  const currentRun = runs[runs.length - 1];
+  const routeDone = kitchenRoutes.filter(item => currentRun?.checks?.[item.id]?.checked).length;
+  const visibleTasks = tasks.filter(task => task.active !== false);
+  const taskDone = visibleTasks.filter(task => Number(activeShift.taskProgress?.[task.id]?.count) > 0).length;
+  const projection = activeShift.projection || {};
+  const values = projectionValues(projection);
   const waste = activeShift.waste || [];
-  main.innerHTML = `${pageHeading('Cozinha', 'Resumo rápido do plantão ativo.')}
-    <section class="card"><div class="row"><div><span class="eyebrow">${esc(activeShift.title)}</span><h2 style="margin:5px 0 0">Operação</h2></div><span class="tag good">${shiftTypeLabel(activeShift.type)}</span></div>
-    <div class="metric-grid" style="margin-top:14px"><div class="metric"><span>Pico previsto</span><strong>${p.peakStart ? esc(p.peakStart) + (p.peakEnd ? `–${esc(p.peakEnd)}` : '') : '—'}</strong></div><div class="metric"><span>Clientes</span><strong>${p.clients || '—'}</strong></div><div class="metric"><span>Produtos</span><strong>${p.products || '—'}</strong></div></div></section>
-    <div class="grid-2"><section class="card"><span class="eyebrow">Validades</span><h2 style="margin-top:7px">${completeRoutes}/${visibleRoutes.length}</h2><p>itens da rota Cozinha conferidos</p><button class="secondary small-button" data-view="routes" style="width:100%;margin-top:10px">Abrir rota</button></section><section class="card"><span class="eyebrow">Tarefas</span><h2 style="margin-top:7px">${tasksDone}/${visibleTasks.length}</h2><p>tarefas do plantão concluídas</p><button class="secondary small-button" data-view="tasks" style="width:100%;margin-top:10px">Abrir tarefas</button></section></div>
-    <section class="card"><div class="row"><div><h2>Desperdício</h2><p>Somente produto e quantidade, para lançar no dashboard.</p></div><span class="tag">${waste.length} registro(s)</span></div>
-      <form id="wasteForm" class="grid-2"><div class="field"><label for="wasteProduct">Produto</label><input id="wasteProduct" name="product" required placeholder="Produto"></div><div class="field"><label for="wasteQty">Quantidade</label><input id="wasteQty" name="quantity" type="number" min="0.01" step="0.01" inputmode="decimal" required placeholder="Qtd."></div><button class="primary" type="submit" style="grid-column:1/-1">Adicionar desperdício</button></form>
-      ${waste.length ? `<div class="list">${waste.map((item,index)=>`<div class="list-item row"><div><h3>${esc(item.product)}</h3><div class="meta">Quantidade: ${esc(item.quantity)}</div></div><button class="danger small-button" data-delete-waste="${index}" aria-label="Remover ${esc(item.product)}">Remover</button></div>`).join('')}</div>` : '<p class="empty">Nenhum registro neste plantão.</p>'}</section>`;
-  document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => navTo(button.dataset.view)));
+  main.innerHTML = `${pageHeading('Cozinha')}${projectionFormMarkup(projection)}
+    <div class="summary-grid"><button class="summary-card" data-view="routes"><span>Validades</span><strong>${routeDone}/${kitchenRoutes.length}</strong></button><button class="summary-card" data-view="tasks"><span>Tarefas</span><strong>${taskDone}/${visibleTasks.length}</strong></button></div>
+    <section class="card shortcut-card"><div class="shortcut-grid"><button class="secondary" data-view="routes">Abrir rotas</button><button class="secondary" data-view="tasks">Abrir tarefas</button><button class="quiet" data-view="history">Histórico</button></div></section>
+    <section class="card waste-card"><h2>Desperdício</h2><form id="wasteForm" class="grid-2"><div class="field"><label for="wasteProduct">Produto</label><input id="wasteProduct" name="product" required placeholder="Produto"></div><div class="field"><label for="wasteQty">Quantidade</label><input id="wasteQty" name="quantity" type="number" min="0.01" step="0.01" inputmode="decimal" required placeholder="Qtd."></div><button class="primary wide-button" type="submit">Adicionar</button></form>
+    ${waste.length ? `<div class="list">${waste.map((item, index) => `<div class="list-item row"><div><strong>${esc(item.product)}</strong><div class="meta">${esc(item.quantity)}</div></div><button class="danger small-button" data-delete-waste="${index}" aria-label="Remover ${esc(item.product)}">Remover</button></div>`).join('')}</div>` : ''}</section>`;
+  bindProjectionForm();
+  bindViewButtons();
   document.querySelector('#wasteForm').addEventListener('submit', async event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const wasteNext = [...(activeShift.waste || []), { product: String(form.get('product')).trim(), quantity: String(form.get('quantity')) }];
-    await saveShift({ waste: wasteNext });
-    showToast('Desperdício registrado.');
+    const next = [...(activeShift.waste || []), { product: String(form.get('product')).trim(), quantity: String(form.get('quantity')) }];
+    await saveShift({ waste: next });
     renderKitchen();
   });
   document.querySelectorAll('[data-delete-waste]').forEach(button => button.addEventListener('click', async () => {
-    const waste = [...(activeShift.waste || [])]; waste.splice(Number(button.dataset.deleteWaste), 1); await saveShift({ waste }); renderKitchen();
+    const next = [...(activeShift.waste || [])];
+    next.splice(Number(button.dataset.deleteWaste), 1);
+    await saveShift({ waste: next });
+    renderKitchen();
   }));
 }
 
-function bindGoShift() { document.querySelector('[data-action="go-shift"]')?.addEventListener('click', () => navTo('shift')); }
+function noShiftCard() {
+  return `<section class="card empty-card"><button class="primary" data-view="shift">Começar plantão</button></section>`;
+}
 
-function areaLabel(areas = []) { return areas.includes('kitchen') && areas.includes('general') ? 'Cozinha · Rota geral' : areas.includes('kitchen') ? 'Cozinha' : 'Rota geral'; }
+function routeShareText(area) {
+  return `${String(area).toLocaleLowerCase('pt-BR').startsWith('rota ') ? area : `Rota ${area}`}✅`;
+}
 
-async function renderRoutes() {
-  if (!activeShift) { main.innerHTML = `${pageHeading('Rotas', 'Conferência de validades da Cozinha e da rota geral.')}${noShiftCard()}`; bindGoShift(); return; }
-  const routes = await getAll(db, 'routes');
-  const visible = filterRouteItems(routes, routeFilter);
-  const checks = activeShift.routeChecks || {};
-  const filterButton = (id, text) => `<button type="button" data-route-filter="${id}" class="${routeFilter === id ? 'selected' : ''}">${text}</button>`;
-  main.innerHTML = `${pageHeading('Rotas e validades', 'A lista é editável. Registre a conferência; os padrões e prazos devem seguir a rotina oficial da loja.')}
-    <div class="route-filter" aria-label="Filtrar itens">${filterButton('kitchen','Cozinha')}${filterButton('general','Rota geral')}${filterButton('all','Todos')}</div>
-    <section class="notice info">As fotos ficam temporariamente nesta tela enquanto você prepara o compartilhamento; envie manualmente para o grupo “ROTA”. Depois de recarregar ou fechar, as fotos não ficam no histórico do app.</section>
-    <div class="action-row" style="margin:10px 0"><button id="shareEvidence" class="secondary" ${pendingEvidence.length ? '' : 'disabled'}>Compartilhar ${pendingEvidence.length ? `(${pendingEvidence.length} foto(s))` : 'fotos'}</button><button id="clearEvidence" class="quiet" ${pendingEvidence.length ? '' : 'disabled'}>Limpar fotos</button></div>
-    <div id="pendingEvidenceList" class="photo-list">${pendingEvidence.map(item=>`<div class="photo-file">${esc(item.name)} · ${esc(item.routeName)}</div>`).join('')}</div>
-    <div class="list" style="margin-top:12px">${visible.length ? visible.map((item,index)=>{
-      const summary = routeCheckSummary(item, checks[item.id]);
-      const status = summary.status;
-      const checkControls = summary.checks.map((value,checkIndex)=>`<div class="field" style="margin:8px 0"><label for="status-${esc(item.id)}-${checkIndex}">${esc(item.checkLabels?.[checkIndex] || `Conferência ${checkIndex+1} de ${summary.total}`)}</label><select class="status-select" id="status-${esc(item.id)}-${checkIndex}" data-route-status="${esc(item.id)}" data-check-index="${checkIndex}"><option value="pending" ${value==='pending'?'selected':''}>Pendente</option><option value="ok" ${value==='ok'?'selected':''}>Conforme</option><option value="adjusted" ${value==='adjusted'?'selected':''}>Ajustado</option><option value="issue" ${value==='issue'?'selected':''}>Problema</option></select></div>`).join('');
-      return `<article class="list-item">
-        <div class="row" style="align-items:flex-start"><div><h3>${esc(item.name)}</h3><div class="meta">${esc(item.location || 'Local não informado')} · ${areaLabel(item.areas)} · ${summary.total} conferência(s)/plantão</div></div><span class="tag ${status === 'ok' ? 'good' : status === 'issue' ? 'bad' : status === 'adjusted' ? 'warn' : status === 'partial' ? 'warn' : ''}">${summary.label}</span></div>
-        ${item.note ? `<p style="margin-top:8px">${esc(item.note)}</p>` : ''}
-        <div style="margin-top:8px">${checkControls}</div><button class="quiet small-button" data-route-edit="${esc(item.id)}">Editar item</button>
-        <div class="action-row" style="margin-top:10px"><label class="secondary small-button" style="display:grid;place-items:center;text-align:center;cursor:pointer">Tirar/selecionar foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-photo-for="${esc(item.id)}"></label><button class="icon-button" data-route-up="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para cima" ${index===0?'disabled':''}>↑</button><button class="icon-button" data-route-down="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para baixo" ${index===visible.length-1?'disabled':''}>↓</button></div>
-      </article>`;
-    }).join('') : '<p class="empty">Nenhum item nesta rota. Você pode adicionar um.</p>'}</div>
-    <details class="card"><summary style="font-weight:800;cursor:pointer">Adicionar item à rota</summary>${routeFormMarkup()}</details>
-    <p class="footer-note">A ordem inicial veio das suas anotações e pode ser reordenada. Não é uma sequência oficial validada.</p>`;
-  document.querySelectorAll('[data-route-filter]').forEach(button => button.addEventListener('click', () => { routeFilter = button.dataset.routeFilter; renderRoutes(); }));
-  document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => navTo(button.dataset.view)));
-  document.querySelectorAll('[data-route-status]').forEach(select => select.addEventListener('change', async () => {
-    const id = select.dataset.routeStatus;
-    const item = routes.find(route => route.id === id);
-    const summary = routeCheckSummary(item, activeShift.routeChecks?.[id]);
-    const savedChecks = summary.checks.map(status => ({ status }));
-    savedChecks[Number(select.dataset.checkIndex)] = { status: select.value, updatedAt: new Date().toISOString() };
-    const routeChecks = { ...(activeShift.routeChecks || {}), [id]: { checks: savedChecks } };
-    await saveShift({ routeChecks });
-    renderRoutes();
-    showToast('Conferência salva.');
-  }));
-  document.querySelectorAll('[data-photo-for]').forEach(input => input.addEventListener('change', () => {
-    const item = routes.find(route => route.id === input.dataset.photoFor);
-    for (const file of Array.from(input.files || [])) if (file.type.startsWith('image/')) pendingEvidence.push({ file, name: file.name || 'Foto da câmera', routeName: item?.name || 'Rota' });
-    renderRoutes();
-    if (pendingEvidence.length) showToast('Foto pronta para compartilhar manualmente.');
-  }));
-  document.querySelector('#shareEvidence').addEventListener('click', async () => {
-    const files = pendingEvidence.map(item => item.file);
-    const result = await shareFiles(files, `Rota de Cozinha — ${activeShift.title}`);
-    if (result.shared) { pendingEvidence = []; showToast('Compartilhamento aberto. Escolha o WhatsApp e o grupo.'); renderRoutes(); }
-    else if (result.cancelled) showToast('Compartilhamento cancelado; as fotos continuam selecionadas.');
-    else { downloadFiles(files); showToast('Compatibilidade limitada: imagens baixadas para anexar manualmente no WhatsApp.'); }
-  });
-  document.querySelector('#clearEvidence').addEventListener('click', () => { pendingEvidence = []; renderRoutes(); });
-  document.querySelectorAll('[data-route-edit]').forEach(button => button.addEventListener('click', () => editRoute(button.dataset.routeEdit)));
-  document.querySelectorAll('[data-route-up],[data-route-down]').forEach(button => button.addEventListener('click', () => moveRoute(button.dataset.routeUp || button.dataset.routeDown, button.hasAttribute('data-route-up') ? -1 : 1)));
-  document.querySelector('#routeForm').addEventListener('submit', addRoute);
+function getRunForArea(area) {
+  const runs = (activeShift.routeRuns || []).filter(run => run.area === area).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  const selectedId = activeShift.routeRunSelection?.[area];
+  return runs.find(run => run.id === selectedId) || runs[runs.length - 1] || null;
+}
+
+async function ensureRunForArea(area, routes) {
+  const existing = getRunForArea(area);
+  if (existing) return existing;
+  const runs = (activeShift.routeRuns || []).filter(run => run.area === area);
+  const run = { id: makeLocalId('run'), area, label: `Rodada ${runs.length + 1}`, createdAt: new Date().toISOString(), checks: {} };
+  if (runs.length === 0) {
+    for (const item of filterRouteItems(routes, area)) {
+      const legacy = activeShift.routeChecks?.[item.id];
+      const status = legacy?.checks?.[0]?.status || legacy?.status || 'pending';
+      if (status !== 'pending') run.checks[item.id] = { checked: true, status, updatedAt: new Date().toISOString() };
+    }
+  }
+  const routeRuns = [...(activeShift.routeRuns || []), run];
+  const routeRunSelection = { ...(activeShift.routeRunSelection || {}), [area]: run.id };
+  await saveShift({ routeRuns, routeRunSelection });
+  return run;
+}
+
+function categoryManagerMarkup() {
+  return `<details class="card category-manager"><summary>Editar filtros</summary><form id="categoryForm" class="category-add"><input name="category" aria-label="Novo filtro" placeholder="Novo filtro" required><button class="secondary small-button" type="submit">Adicionar</button></form><div class="category-manager-list">${routeCategories.map(category => `<div class="row"><span>${esc(category)}</span><button type="button" class="icon-button remove-category" data-remove-category="${esc(category)}" aria-label="Remover filtro ${esc(category)}">×</button></div>`).join('')}</div></details>`;
 }
 
 function routeFormMarkup(item = null) {
-  const areas = item?.areas || ['kitchen'];
-  return `<form id="routeForm" class="stack" style="margin-top:12px"><input type="hidden" name="id" value="${esc(item?.id || '')}">
-    <div class="field"><label>Nome do item</label><input name="name" required value="${esc(item?.name || '')}" placeholder="Ex.: tabela de validade"></div>
-    <div class="grid-2"><div class="field"><label>Local</label><input name="location" value="${esc(item?.location || 'Cozinha')}" placeholder="Cozinha, câmara..."></div><div class="field"><label>Conferências no plantão</label><input name="checksPerShift" type="number" min="1" max="12" value="${esc(item?.checksPerShift || 1)}"></div></div>
-    <div class="field"><label>Onde aparece</label><select name="areaMode"><option value="kitchen" ${areas.includes('kitchen')&&!areas.includes('general')?'selected':''}>Cozinha</option><option value="general" ${areas.includes('general')&&!areas.includes('kitchen')?'selected':''}>Rota geral</option><option value="both" ${areas.includes('general')&&areas.includes('kitchen')?'selected':''}>Cozinha e rota geral</option></select></div>
-    <div class="field"><label>Rótulos das conferências (separados por vírgula)</label><input name="checkLabels" value="${esc((item?.checkLabels || []).join(', '))}" placeholder="Ex.: manhã, antes do fim da validade"><small class="meta">São lembretes visuais dentro do app, não alarmes/notificações automáticas.</small></div>
-    <div class="field"><label>Observação opcional</label><input name="note" value="${esc(item?.note || '')}" placeholder="Somente se ajudar na conferência"></div>
-    <button class="primary" type="submit">${item ? 'Salvar item' : 'Adicionar item'}</button>${item ? '<button class="danger" type="button" id="deleteRoute">Remover item</button>' : ''}</form>`;
+  const selected = item?.areas?.length ? item.areas : [routeCategories.includes('Cozinha') ? 'Cozinha' : routeCategories[0]].filter(Boolean);
+  const areaChecks = routeCategories.map(area => `<label class="category-choice"><input type="checkbox" name="areas" value="${esc(area)}" ${selected.includes(area) ? 'checked' : ''}><span>${esc(area)}</span></label>`).join('');
+  const detail = item?.locationDetail ? `<div class="legacy-location">Local existente: ${esc(item.locationDetail)}</div>` : '';
+  return `<form id="routeForm" class="stack"><input type="hidden" name="id" value="${esc(item?.id || '')}">
+    <div class="field"><label for="routeName">Nome do item</label><input id="routeName" name="name" required value="${esc(item?.name || '')}" placeholder="Nome do item"></div>
+    <fieldset class="field fieldset-clean"><legend>Área / local</legend><div class="category-checks">${areaChecks}</div>${detail}</fieldset>
+    <div class="field"><label for="routeNote">Observação</label><input id="routeNote" name="note" value="${esc(item?.note || '')}" placeholder="Opcional"></div>
+    <button class="primary" type="submit">${item ? 'Salvar' : 'Adicionar item'}</button>${item ? '<button class="danger" type="button" id="deleteRoute">Remover item</button>' : ''}</form>`;
+}
+
+function queuedPhotosMarkup(queue, ownerId, kind) {
+  const photos = queue.get(ownerId) || [];
+  if (!photos.length) return '';
+  return `<div class="photo-list">${photos.map(photo => `<div class="photo-file"><span>${esc(photo.name)}</span><span class="photo-buttons"><button type="button" class="icon-button photo-download" data-${kind}-photo-download="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Baixar ${esc(photo.name)}">↓</button><button type="button" class="icon-button photo-remove" data-${kind}-photo-remove="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Remover ${esc(photo.name)}">×</button></span></div>`).join('')}</div>`;
+}
+
+function appendPhotos(queue, ownerId, fileList) {
+  const existing = queue.get(ownerId) || [];
+  for (const file of Array.from(fileList || [])) {
+    if (file.type?.startsWith('image/')) existing.push({ id: makeLocalId('photo'), file, name: file.name || 'Foto' });
+  }
+  if (existing.length) queue.set(ownerId, existing);
+}
+
+function removeQueuedPhoto(queue, ownerId, photoId) {
+  const remaining = (queue.get(ownerId) || []).filter(photo => photo.id !== photoId);
+  if (remaining.length) queue.set(ownerId, remaining);
+  else queue.delete(ownerId);
+}
+
+function bindPhotoQueueActions(queue, kind) {
+  document.querySelectorAll(`[data-${kind}-photo-remove]`).forEach(button => button.addEventListener('click', () => {
+    removeQueuedPhoto(queue, button.dataset[`${kind}PhotoRemove`], button.dataset.photoId);
+    if (kind === 'route') renderRoutes(); else renderTasks();
+  }));
+  document.querySelectorAll(`[data-${kind}-photo-download]`).forEach(button => button.addEventListener('click', () => {
+    const photo = (queue.get(button.dataset[`${kind}PhotoDownload`]) || []).find(item => item.id === button.dataset.photoId);
+    if (photo) downloadFile(photo.file);
+  }));
+}
+
+async function shareRoutePhotos(area) {
+  const items = filterRouteItems((await getAll(db, 'routes')).map(normalizeRouteItem), area);
+  const photos = items.flatMap(item => routePhotoQueue.get(item.id) || []);
+  if (!photos.length) { showToast('Adicione fotos primeiro.'); return; }
+  const result = await shareFiles(photos.map(photo => photo.file), routeShareText(area));
+  if (result.shared) {
+    for (const item of items) routePhotoQueue.delete(item.id);
+    showToast('Compartilhamento aberto. Escolha o WhatsApp e o grupo.');
+    renderRoutes();
+  } else if (result.cancelled) showToast('Compartilhamento cancelado; as fotos continuam na lista.');
+  else showToast('Não foi possível compartilhar em lote. Use ↓ para baixar fotos individualmente; a lista foi mantida.');
+}
+
+async function renderRoutes() {
+  if (!activeShift) {
+    main.innerHTML = `${pageHeading('Rota de Validade')}${noShiftCard()}`;
+    bindViewButtons();
+    return;
+  }
+  await loadCategories();
+  const allRoutes = (await getAll(db, 'routes')).map(normalizeRouteItem);
+  const visible = filterRouteItems(allRoutes, routeFilter);
+  let runs = [];
+  let currentRun = null;
+  if (routeFilter !== ALL_AREAS) {
+    currentRun = await ensureRunForArea(routeFilter, allRoutes);
+    runs = (activeShift.routeRuns || []).filter(run => run.area === routeFilter).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    currentRun = runs.find(run => run.id === currentRun.id) || currentRun;
+  }
+  const filters = `<div class="route-filter" aria-label="Filtros de rota">${routeCategories.map(category => `<button type="button" data-route-filter="${esc(category)}" class="${routeFilter === category ? 'selected' : ''}">${esc(category)}</button>`).join('')}<button type="button" data-route-filter="${ALL_AREAS}" class="${routeFilter === ALL_AREAS ? 'selected' : ''}">Todos</button></div>`;
+  const runControls = routeFilter === ALL_AREAS ? '<div class="run-hint">Escolha uma área para marcar uma rodada.</div>' : `<div class="run-controls"><select id="routeRunSelect" aria-label="Rodada">${runs.map((run, index) => `<option value="${esc(run.id)}" ${run.id === currentRun?.id ? 'selected' : ''}>${esc(run.label || `Rodada ${index + 1}`)} · ${shortTimeLabel(run.createdAt)}</option>`).join('')}</select><button type="button" id="newRouteRun" class="secondary small-button">Nova rodada</button></div>`;
+  const pendingCount = routeFilter === ALL_AREAS ? 0 : visible.reduce((sum, item) => sum + (routePhotoQueue.get(item.id)?.length || 0), 0);
+  const shareButton = routeFilter === ALL_AREAS ? '' : `<button type="button" id="shareRoutePhotos" class="secondary share-button" ${pendingCount ? '' : 'disabled'}>Compartilhar fotos${pendingCount ? ` (${pendingCount})` : ''}</button>`;
+  const itemCards = visible.map((item, index) => {
+    const checked = currentRun?.checks?.[item.id]?.checked === true;
+    const details = [item.areas.join(' · '), item.locationDetail].filter(Boolean).join(' · ');
+    return `<article class="route-card"><div class="route-item-top"><label class="route-toggle"><input type="checkbox" data-route-check="${esc(item.id)}" ${checked ? 'checked' : ''} ${routeFilter === ALL_AREAS ? 'disabled' : ''}><span class="checkmark" aria-hidden="true"></span></label><div class="route-title"><strong>${esc(item.name)}</strong>${details ? `<small>${esc(details)}</small>` : ''}</div></div>
+      ${queuedPhotosMarkup(routePhotoQueue, item.id, 'route')}
+      <div class="route-actions"><button type="button" class="quiet small-button" data-route-edit="${esc(item.id)}">Editar</button><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-route-photo="${esc(item.id)}"></label><button type="button" class="icon-button" data-route-up="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-route-down="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para baixo" ${index === visible.length - 1 ? 'disabled' : ''}>↓</button></div></article>`;
+  }).join('');
+  main.innerHTML = `${pageHeading('Rota de Validade')}${filters}${runControls}<div class="route-share-row">${shareButton}</div>${categoryManagerMarkup()}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><details id="routeEditor" class="card editor-card"><summary>Adicionar item</summary>${routeFormMarkup()}</details>`;
+  bindViewButtons();
+  document.querySelectorAll('[data-route-filter]').forEach(button => button.addEventListener('click', () => {
+    routeFilter = button.dataset.routeFilter;
+    renderRoutes();
+  }));
+  document.querySelector('#routeRunSelect')?.addEventListener('change', async event => {
+    await saveShift({ routeRunSelection: { ...(activeShift.routeRunSelection || {}), [routeFilter]: event.target.value } });
+    renderRoutes();
+  });
+  document.querySelector('#newRouteRun')?.addEventListener('click', async () => {
+    const areaRuns = (activeShift.routeRuns || []).filter(run => run.area === routeFilter);
+    const run = { id: makeLocalId('run'), area: routeFilter, label: `Rodada ${areaRuns.length + 1}`, createdAt: new Date().toISOString(), checks: {} };
+    await saveShift({ routeRuns: [...(activeShift.routeRuns || []), run], routeRunSelection: { ...(activeShift.routeRunSelection || {}), [routeFilter]: run.id } });
+    renderRoutes();
+  });
+  document.querySelectorAll('[data-route-check]').forEach(input => input.addEventListener('change', async () => {
+    if (!currentRun || routeFilter === ALL_AREAS) return;
+    const checks = { ...(currentRun.checks || {}), [input.dataset.routeCheck]: { checked: input.checked, status: input.checked ? 'ok' : 'pending', updatedAt: new Date().toISOString() } };
+    const routeRuns = (activeShift.routeRuns || []).map(run => run.id === currentRun.id ? { ...run, checks } : run);
+    await saveShift({ routeRuns });
+    renderRoutes();
+  }));
+  document.querySelectorAll('[data-route-photo]').forEach(input => input.addEventListener('change', () => {
+    appendPhotos(routePhotoQueue, input.dataset.routePhoto, input.files);
+    input.value = '';
+    renderRoutes();
+  }));
+  bindPhotoQueueActions(routePhotoQueue, 'route');
+  document.querySelector('#shareRoutePhotos')?.addEventListener('click', () => shareRoutePhotos(routeFilter));
+  document.querySelectorAll('[data-route-edit]').forEach(button => button.addEventListener('click', () => editRoute(button.dataset.routeEdit)));
+  document.querySelectorAll('[data-route-up],[data-route-down]').forEach(button => button.addEventListener('click', () => moveRoute(button.dataset.routeUp || button.dataset.routeDown, button.hasAttribute('data-route-up') ? -1 : 1)));
+  document.querySelector('#routeForm')?.addEventListener('submit', addRoute);
+  document.querySelectorAll('[data-remove-category]').forEach(button => button.addEventListener('click', () => removeCategory(button.dataset.removeCategory)));
+  document.querySelector('#categoryForm')?.addEventListener('submit', addCategory);
+}
+
+async function addCategory(event) {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const name = String(form.get('category') || '').trim();
+  if (!name || routeCategories.some(category => category.toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) {
+    showToast('Esse filtro já existe.');
+    return;
+  }
+  await saveCategories([...routeCategories, name]);
+  routeFilter = name;
+  renderRoutes();
+}
+
+async function removeCategory(name) {
+  const nextCategories = routeCategories.filter(category => category !== name);
+  const routes = await getAll(db, 'routes');
+  for (const oldItem of routes) {
+    const item = normalizeRouteItem(oldItem);
+    if (!item.areas.includes(name)) continue;
+    const areas = item.areas.filter(area => area !== name);
+    await saveOne(db, 'routes', { ...item, areas, location: areas[0] || '' });
+  }
+  await saveCategories(nextCategories);
+  if (routeFilter === name) routeFilter = nextCategories[0] || ALL_AREAS;
+  renderRoutes();
 }
 
 async function addRoute(event) {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
-  const areaMode = form.get('areaMode');
-  const areas = areaMode === 'both' ? ['kitchen','general'] : [areaMode];
+  const areas = [...new Set(form.getAll('areas').map(value => String(value)))];
+  if (!areas.length) { showToast('Escolha uma área/local.'); return; }
   const all = await getAll(db, 'routes');
-  const id = form.get('id') || makeLocalId('route');
-  const existing = all.find(item => item.id === id);
-  const checksPerShift = Math.max(1, Number(form.get('checksPerShift')) || 1);
-  const checkLabels = String(form.get('checkLabels') || '').split(',').map(label => label.trim()).filter(Boolean).slice(0, checksPerShift);
-  const item = { ...(existing || {}), id, name: String(form.get('name')).trim(), location: String(form.get('location')).trim() || 'Local não informado', areas, checksPerShift, checkLabels, note: String(form.get('note')).trim(), order: existing?.order ?? (Math.max(0, ...all.map(route => Number(route.order)||0)) + 10), editable: true, active: true, createdAt: existing?.createdAt || new Date().toISOString() };
+  const id = String(form.get('id') || makeLocalId('route'));
+  const existing = all.find(route => route.id === id);
+  const prior = existing ? normalizeRouteItem(existing) : {};
+  const item = {
+    ...(existing || {}),
+    id,
+    name: String(form.get('name') || '').trim(),
+    areas,
+    location: areas[0],
+    locationDetail: prior.locationDetail || '',
+    note: String(form.get('note') || '').trim(),
+    order: existing?.order ?? Math.max(0, ...all.map(route => Number(route.order) || 0)) + 10,
+    active: true,
+    editable: true,
+    createdAt: existing?.createdAt || new Date().toISOString()
+  };
   await saveOne(db, 'routes', item);
-  pendingEvidence = [];
   showToast(existing ? 'Item atualizado.' : 'Item adicionado.');
   renderRoutes();
 }
 
 async function editRoute(id) {
-  const item = await getOne(db, 'routes', id);
-  if (!item) return;
-  const host = document.querySelector('details.card');
-  host.open = true;
-  host.innerHTML = `<summary style="font-weight:800;cursor:pointer">Editar item da rota</summary>${routeFormMarkup(item)}`;
+  const stored = await getOne(db, 'routes', id);
+  if (!stored) return;
+  const route = normalizeRouteItem(stored);
+  const editor = document.querySelector('#routeEditor');
+  editor.open = true;
+  editor.innerHTML = `<summary>Editar item</summary>${routeFormMarkup(route)}`;
   document.querySelector('#routeForm').addEventListener('submit', addRoute);
   document.querySelector('#deleteRoute').addEventListener('click', async () => {
-    if (!confirm(`Remover “${item.name}” da lista? O histórico do plantão não será apagado.`)) return;
+    if (!confirm(`Remover “${route.name}” da lista?`)) return;
     await deleteOne(db, 'routes', id);
-    showToast('Item removido da lista.');
+    routePhotoQueue.delete(id);
     renderRoutes();
   });
-  host.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  editor.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 async function moveRoute(id, delta) {
-  const items = filterRouteItems(await getAll(db, 'routes'), routeFilter);
+  const items = filterRouteItems((await getAll(db, 'routes')).map(normalizeRouteItem), routeFilter);
   const index = items.findIndex(item => item.id === id);
   const nextIndex = index + delta;
   if (index < 0 || nextIndex < 0 || nextIndex >= items.length) return;
-  const first = items[index], second = items[nextIndex];
-  const order = first.order; first.order = second.order; second.order = order;
-  await Promise.all([saveOne(db,'routes',first), saveOne(db,'routes',second)]);
+  const first = items[index];
+  const second = items[nextIndex];
+  [first.order, second.order] = [second.order, first.order];
+  await Promise.all([saveOne(db, 'routes', first), saveOne(db, 'routes', second)]);
   renderRoutes();
 }
 
-function taskIsDue(task) {
-  if (task.active === false) return false;
-  if (task.appliesTo && task.appliesTo !== 'all' && task.appliesTo !== activeShift?.type) return false;
-  if ((task.repeat === 'weekly' || task.repeat === 'once') && task.nextDue && activeShift?.date < task.nextDue) return false;
-  return true;
+function taskFormMarkup(task = null) {
+  return `<form id="taskForm" class="stack"><input type="hidden" name="id" value="${esc(task?.id || '')}">
+    <div class="field"><label for="taskTitle">Nome da tarefa</label><input id="taskTitle" name="title" required value="${esc(task?.title || '')}" placeholder="Nome da missão"></div>
+    <div class="field"><label for="taskNote">Observação</label><textarea id="taskNote" name="note" placeholder="Opcional">${esc(task?.note || '')}</textarea></div>
+    <button class="primary" type="submit">${task ? 'Salvar' : 'Adicionar missão'}</button>${task ? '<button type="button" id="deleteTaskEdit" class="danger">Remover missão</button>' : ''}</form>`;
+}
+
+function taskPhotoShareButton(taskId) {
+  const count = taskPhotoQueue.get(taskId)?.length || 0;
+  return `<button type="button" class="secondary small-button" data-task-photo-share="${esc(taskId)}" ${count ? '' : 'disabled'}>Enviar foto${count ? ` (${count})` : ''}</button>`;
 }
 
 async function renderTasks() {
-  if (!activeShift) { main.innerHTML = `${pageHeading('Tarefas', 'Missões editáveis e atividades do plantão.')}${noShiftCard()}`; bindGoShift(); return; }
-  const allTasks = await getAll(db, 'tasks');
-  const tasks = allTasks.filter(taskIsDue).sort((a,b)=>String(a.title).localeCompare(String(b.title),'pt-BR'));
+  if (!activeShift) {
+    main.innerHTML = `${pageHeading('Tarefas')}${noShiftCard()}`;
+    bindViewButtons();
+    return;
+  }
+  const tasks = (await getAll(db, 'tasks')).filter(task => task.active !== false).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.title).localeCompare(String(b.title), 'pt-BR'));
   const progress = activeShift.taskProgress || {};
-  main.innerHTML = `${pageHeading('Tarefas do plantão', 'Marque missões, SMPs e rotinas. A conclusão é registrada apenas neste plantão.')}
-    <section class="notice info">A lista detalhada dos checklists diurno/noturno ainda não foi cadastrada. Adicione tarefas conforme o padrão oficial da loja; não substituímos o PDF.</section>
-    <div class="list">${tasks.length ? tasks.map(task=>{
-      const current = progress[task.id]?.count || 0;
-      const max = task.maxPerShift || 1;
-      const done = current >= max;
-      return `<article class="list-item"><div class="row"><div style="flex:1"><h3>${esc(task.title)}</h3><div class="meta">${task.repeat==='weekly'?'SMP semanal':task.repeat==='once'?'Uma vez':task.appliesTo==='day'?'Diurno':task.appliesTo==='night'?'Noturno':'Por plantão'}${task.nextDue?` · próxima data ${dateLabel(task.nextDue)}`:''}</div>${task.note?`<p>${esc(task.note)}</p>`:''}</div><span class="tag ${done?'good':''}">${current}/${max}</span></div>
-      <div class="action-row" style="margin-top:11px"><button class="${done?'quiet':'secondary'} small-button" data-task-done="${esc(task.id)}" ${done?'disabled':''}>${task.type==='count'?`Marcar ${current===0?'1ª':'2ª'} vez como feita`:done?'Concluída':'Concluir'}</button><button class="quiet small-button" data-task-edit="${esc(task.id)}">Editar</button><button class="danger small-button" data-task-delete="${esc(task.id)}">Remover</button></div></article>`;
-    }).join('') : '<p class="empty">Nenhuma tarefa prevista para este plantão. Adicione uma missão abaixo.</p>'}</div>
-    <details class="card"><summary style="font-weight:800;cursor:pointer">Adicionar missão ou SMP</summary>${taskFormMarkup()}</details>`;
+  const cards = tasks.map(task => {
+    const done = Number(progress[task.id]?.count) > 0;
+    return `<article class="task-card"><label class="task-check-row"><input class="task-checkbox" type="checkbox" data-task-check="${esc(task.id)}" ${done ? 'checked' : ''}><span class="checkmark" aria-hidden="true"></span><strong>${esc(task.title)}</strong></label>
+      ${task.note ? `<p class="task-note">${esc(task.note)}</p>` : ''}${queuedPhotosMarkup(taskPhotoQueue, task.id, 'task')}
+      <div class="task-actions"><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-task-photo="${esc(task.id)}"></label>${taskPhotoShareButton(task.id)}<button type="button" class="quiet small-button" data-task-edit="${esc(task.id)}">Editar</button><button type="button" class="danger small-button" data-task-delete="${esc(task.id)}">Remover</button></div></article>`;
+  }).join('');
+  main.innerHTML = `${pageHeading('Tarefas')}<div class="task-list">${cards || '<div class="empty">Nenhuma missão.</div>'}</div><details id="taskEditor" class="card editor-card"><summary>Adicionar missão</summary>${taskFormMarkup()}</details>`;
   document.querySelector('#taskForm').addEventListener('submit', addTask);
-  document.querySelectorAll('[data-task-done]').forEach(button=>button.addEventListener('click',()=>completeTask(button.dataset.taskDone)));
-  document.querySelectorAll('[data-task-delete]').forEach(button=>button.addEventListener('click',()=>removeTask(button.dataset.taskDelete)));
-  document.querySelectorAll('[data-task-edit]').forEach(button=>button.addEventListener('click',()=>editTask(button.dataset.taskEdit)));
+  document.querySelectorAll('[data-task-check]').forEach(input => input.addEventListener('change', () => setTaskDone(input.dataset.taskCheck, input.checked)));
+  document.querySelectorAll('[data-task-photo]').forEach(input => input.addEventListener('change', () => {
+    appendPhotos(taskPhotoQueue, input.dataset.taskPhoto, input.files);
+    input.value = '';
+    renderTasks();
+  }));
+  bindPhotoQueueActions(taskPhotoQueue, 'task');
+  document.querySelectorAll('[data-task-photo-share]').forEach(button => button.addEventListener('click', () => shareTaskPhotos(button.dataset.taskPhotoShare)));
+  document.querySelectorAll('[data-task-edit]').forEach(button => button.addEventListener('click', () => editTask(button.dataset.taskEdit)));
+  document.querySelectorAll('[data-task-delete]').forEach(button => button.addEventListener('click', () => removeTask(button.dataset.taskDelete)));
 }
 
-function taskFormMarkup(task = null) {
-  return `<form id="taskForm" class="stack" style="margin-top:12px"><input type="hidden" name="id" value="${esc(task?.id || '')}">
-    <div class="field"><label>Nome da tarefa</label><input name="title" required value="${esc(task?.title || '')}" placeholder="Ex.: missão recebida"></div>
-    <div class="grid-2"><div class="field"><label>Aplicar a</label><select name="appliesTo"><option value="all" ${!task||task.appliesTo==='all'?'selected':''}>Todo plantão</option><option value="day" ${task?.appliesTo==='day'?'selected':''}>Diurno</option><option value="night" ${task?.appliesTo==='night'?'selected':''}>Noturno</option></select></div><div class="field"><label>Repetição</label><select name="repeat"><option value="shift" ${!task||task.repeat==='shift'?'selected':''}>Por plantão</option><option value="weekly" ${task?.repeat==='weekly'?'selected':''}>SMP semanal</option><option value="once" ${task?.repeat==='once'?'selected':''}>Uma vez</option></select></div></div>
-    <div class="field"><label>Data prevista (obrigatória para semanal/uma vez)</label><input name="nextDue" type="date" value="${esc(task?.nextDue || '')}"></div>
-    <div class="field"><label>Observação (opcional)</label><input name="note" value="${esc(task?.note || '')}" placeholder="Padrão ou instrução curta"></div>
-    <button class="primary" type="submit">${task?'Salvar tarefa':'Adicionar tarefa'}</button>${task?'<button class="danger" type="button" id="deleteTaskEdit">Remover tarefa</button>':''}</form>`;
+async function setTaskDone(id, checked) {
+  const taskProgress = { ...(activeShift.taskProgress || {}) };
+  if (checked) taskProgress[id] = { count: 1, updatedAt: new Date().toISOString() };
+  else delete taskProgress[id];
+  await saveShift({ taskProgress });
+  renderTasks();
 }
 
 async function addTask(event) {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
-  const repeat = form.get('repeat');
-  const nextDue = form.get('nextDue');
-  if ((repeat === 'weekly' || repeat === 'once') && !nextDue) { showToast('Escolha a próxima data para essa tarefa.'); return; }
-  const id = form.get('id') || makeLocalId('task');
-  const all = await getAll(db,'tasks');
-  const existing = all.find(item=>item.id===id);
-  const task = { ...(existing||{}), id, title: String(form.get('title')).trim(), type: existing?.type || 'check', maxPerShift: existing?.maxPerShift || 1, appliesTo: form.get('appliesTo'), repeat, nextDue: nextDue || '', note: String(form.get('note')).trim(), editable: true, active: true, createdAt: existing?.createdAt || new Date().toISOString() };
-  await saveOne(db,'tasks',task);
-  showToast(existing?'Tarefa atualizada.':'Tarefa adicionada.');
-  renderTasks();
-}
-
-async function completeTask(id) {
-  const task = await getOne(db,'tasks',id);
-  if (!task || !activeShift) return;
-  const taskProgress = { ...(activeShift.taskProgress||{}) };
-  const before = taskProgress[id]?.count || 0;
-  const after = Math.min(task.maxPerShift || 1, before + 1);
-  taskProgress[id] = { count: after, updatedAt: new Date().toISOString() };
-  await saveShift({ taskProgress });
-  if (task.repeat === 'weekly' && task.nextDue) {
-    const [year,month,day] = task.nextDue.split('-').map(Number);
-    const due = new Date(year,month-1,day+7);
-    task.nextDue = localDateISO(due);
-    await saveOne(db,'tasks',task);
-  } else if (task.repeat === 'once') {
-    task.active = false;
-    await saveOne(db,'tasks',task);
-  }
-  showToast('Tarefa registrada.');
+  const id = String(form.get('id') || makeLocalId('task'));
+  const existing = await getOne(db, 'tasks', id);
+  const all = await getAll(db, 'tasks');
+  const task = {
+    ...(existing || {}),
+    id,
+    title: String(form.get('title') || '').trim(),
+    note: String(form.get('note') || '').trim(),
+    type: 'check',
+    maxPerShift: 1,
+    active: true,
+    editable: true,
+    order: existing?.order ?? Math.max(0, ...all.map(item => Number(item.order) || 0)) + 10,
+    createdAt: existing?.createdAt || new Date().toISOString()
+  };
+  await saveOne(db, 'tasks', task);
+  showToast(existing ? 'Missão atualizada.' : 'Missão adicionada.');
   renderTasks();
 }
 
 async function editTask(id) {
-  const task = await getOne(db,'tasks',id);
+  const task = await getOne(db, 'tasks', id);
   if (!task) return;
-  const host = document.querySelector('details.card');
-  host.open = true;
-  host.innerHTML = `<summary style="font-weight:800;cursor:pointer">Editar tarefa</summary>${taskFormMarkup(task)}`;
-  document.querySelector('#taskForm').addEventListener('submit',addTask);
-  document.querySelector('#deleteTaskEdit').addEventListener('click',()=>removeTask(id));
-  host.scrollIntoView({behavior:'smooth',block:'center'});
+  const editor = document.querySelector('#taskEditor');
+  editor.open = true;
+  editor.innerHTML = `<summary>Editar missão</summary>${taskFormMarkup(task)}`;
+  document.querySelector('#taskForm').addEventListener('submit', addTask);
+  document.querySelector('#deleteTaskEdit').addEventListener('click', () => removeTask(id));
+  editor.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 async function removeTask(id) {
-  const task = await getOne(db,'tasks',id);
-  if (!task || !confirm(`Remover “${task.title}” das tarefas futuras? O histórico já registrado permanece.`)) return;
-  await deleteOne(db,'tasks',id);
-  showToast('Tarefa removida.');
+  const task = await getOne(db, 'tasks', id);
+  if (!task || !confirm(`Remover a missão “${task.title}”?`)) return;
+  await deleteOne(db, 'tasks', id);
+  taskPhotoQueue.delete(id);
   renderTasks();
 }
 
+async function shareTaskPhotos(taskId) {
+  const task = await getOne(db, 'tasks', taskId);
+  const photos = taskPhotoQueue.get(taskId) || [];
+  if (!photos.length) return;
+  const result = await shareFiles(photos.map(photo => photo.file), `Missão ${task?.title || ''}✅`);
+  if (result.shared) {
+    taskPhotoQueue.delete(taskId);
+    showToast('Compartilhamento aberto. Escolha o WhatsApp e o grupo.');
+    renderTasks();
+  } else if (result.cancelled) showToast('Compartilhamento cancelado; as fotos continuam na lista.');
+  else showToast('Não foi possível compartilhar em lote. Use ↓ para baixar fotos individualmente; a lista foi mantida.');
+}
+
 async function renderHistory() {
-  const shifts = (await getAll(db,'shifts')).sort((a,b)=>String(b.date).localeCompare(String(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt)));
-  main.innerHTML = `${pageHeading('Histórico e backup', 'Cada plantão fica salvo neste aparelho; importe ou exporte um arquivo para transferir manualmente.')}
-    <section class="card"><h2>Backup manual</h2><p>O arquivo inclui plantões, projeções, rotas, tarefas e desperdício. Fotos selecionadas para compartilhar não entram no backup; elas são enviadas manualmente ao WhatsApp.</p><div class="action-row"><button id="exportBackup" class="secondary">Exportar backup</button><label class="quiet" style="display:grid;place-items:center;text-align:center;border-radius:12px;font-weight:750;cursor:pointer">Importar backup<input id="importBackup" class="sr-only" type="file" accept="application/json,.json"></label></div></section>
-    <section class="card"><div class="row"><h2>Plantões salvos</h2><span class="tag">${shifts.length}</span></div>${shifts.length?`<div class="list">${shifts.map(shift=>`<div class="list-item history-item"><div><h3>${esc(shift.title)}</h3><p>${shift.id===activeShift?.id?'Aberto agora · ':''}Atualizado ${shortTime(shift.updatedAt || shift.createdAt)}</p></div><button class="secondary small-button" data-open-shift="${esc(shift.id)}">Abrir</button></div>`).join('')}</div>`:'<p class="empty">Seus plantões aparecerão aqui depois que você iniciar um.</p>'}</section>
-    <section class="notice info">Sem backend, o Moto G34 e o iPhone mantêm históricos separados. Para levar os dados a outro celular, exporte o backup e importe nele.</section>`;
-  document.querySelector('#exportBackup').addEventListener('click', async()=>{
-    const backup=await exportBackup(db);
-    const blob=new Blob([JSON.stringify(backup,null,2)],{type:'application/json'});
-    const url=URL.createObjectURL(blob); const link=document.createElement('a'); link.href=url; link.download=`plano-de-chao-backup-${localDateISO()}.json`; link.click(); URL.revokeObjectURL(url); showToast('Backup exportado. Guarde o arquivo em local seguro.');
+  const shifts = (await getAll(db, 'shifts')).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt)));
+  main.innerHTML = `${pageHeading('Histórico')}<section class="card backup-card"><h2>Backup</h2><p>Plantões, projeções, rotas e missões. Fotos ficam fora.</p><div class="action-row"><button type="button" id="exportBackup" class="secondary">Exportar</button><label class="quiet import-label">Importar<input id="importBackup" class="sr-only" type="file" accept="application/json,.json"></label></div></section>
+    <section class="card history-card"><h2>Plantões salvos <span class="tag">${shifts.length}</span></h2>${shifts.length ? `<div class="list">${shifts.map(shift => `<div class="list-item history-item"><div><strong>${esc(shift.title)}</strong><small>${shift.id === activeShift?.id ? 'Aberto agora' : shiftTypeLabel(shift.type)}</small></div><button type="button" class="secondary small-button" data-open-shift="${esc(shift.id)}">Abrir</button></div>`).join('')}</div>` : '<div class="empty">Nenhum plantão salvo.</div>'}</section><p class="footer-note">Dados locais neste aparelho.</p>`;
+  document.querySelector('#exportBackup').addEventListener('click', async () => {
+    const backup = await exportBackup(db);
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `plano-de-chao-backup-${localDateISO()}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    showToast('Backup exportado.');
   });
-  document.querySelector('#importBackup').addEventListener('change',async event=>{
-    const file=event.target.files?.[0]; if(!file)return;
-    try { const counts=await importBackup(db,await file.text()); showToast(`Backup importado: ${counts.shifts} plantão(ões), ${counts.routes} rotas, ${counts.tasks} tarefas.`); await loadActiveShift(); renderHistory(); }
-    catch(error){ showToast(error.message || 'Não foi possível importar o backup.'); }
-    event.target.value='';
+  document.querySelector('#importBackup').addEventListener('change', async event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const counts = await importBackup(db, await file.text());
+      await seedIfEmpty(db, ROUTE_SEED, TASK_SEED);
+      await loadCategories();
+      await loadActiveShift();
+      showToast(`Importado: ${counts.shifts} plantão(ões), ${counts.routes} rotas, ${counts.tasks} missões.`);
+      renderHistory();
+    } catch (error) {
+      showToast(error.message || 'Backup inválido.');
+    }
+    event.target.value = '';
   });
-  document.querySelectorAll('[data-open-shift]').forEach(button=>button.addEventListener('click',async()=>{
-    const shift=await getOne(db,'shifts',button.dataset.openShift); if(!shift)return;
-    activeShift=shift; localStorage.setItem(ACTIVE_KEY,shift.id); currentView='shift'; showToast(`Aberto: ${shift.title}`); render();
+  document.querySelectorAll('[data-open-shift]').forEach(button => button.addEventListener('click', async () => {
+    const shift = await getOne(db, 'shifts', button.dataset.openShift);
+    if (!shift) return;
+    activeShift = shift;
+    localStorage.setItem(ACTIVE_KEY, shift.id);
+    currentView = 'shift';
+    render();
   }));
+}
+
+function updateNetworkBadge() {
+  const badge = document.querySelector('#networkBadge');
+  const online = navigator.onLine;
+  badge.textContent = online ? 'Online' : 'Offline';
+  badge.classList.toggle('offline', !online);
 }
 
 async function start() {
   try {
     db = await openDatabase();
     await seedIfEmpty(db, ROUTE_SEED, TASK_SEED);
+    await loadCategories();
     await loadActiveShift();
-    document.querySelectorAll('.nav-button').forEach(button=>button.addEventListener('click',()=>navTo(button.dataset.view)));
-    window.addEventListener('online',updateNetworkBadge);
-    window.addEventListener('offline',updateNetworkBadge);
+    document.querySelectorAll('.nav-button').forEach(button => button.addEventListener('click', () => navTo(button.dataset.view)));
+    window.addEventListener('online', updateNetworkBadge);
+    window.addEventListener('offline', updateNetworkBadge);
     updateNetworkBadge();
     render();
-    if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(()=>{});
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {});
   } catch (error) {
-    main.innerHTML = `${pageHeading('Não foi possível iniciar', 'O navegador não liberou o armazenamento local necessário.') }<section class="notice">${esc(error.message)} Abra o projeto em um navegador compatível e habilite o armazenamento local.</section>`;
+    main.innerHTML = `${pageHeading('Erro ao abrir')}<section class="card notice">${esc(error.message)} <button type="button" class="quiet" data-view="shift">Voltar</button></section>`;
+    bindViewButtons();
   }
-}
-
-function updateNetworkBadge() {
-  const badge=document.querySelector('#networkBadge');
-  const online=navigator.onLine;
-  badge.textContent=online?'Online':'Offline';
-  badge.classList.toggle('offline',!online);
 }
 
 start();

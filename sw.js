@@ -1,4 +1,4 @@
-const CACHE_NAME = 'plano-cozinha-v1';
+const CACHE_NAME = 'plano-chao-v2';
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest', './icon.svg',
   './src/app.js', './src/db.js', './src/data.js', './src/model.js', './src/photos.js'

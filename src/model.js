@@ -1,3 +1,35 @@
+export const HOUR_BLOCKS = Array.from({ length: 24 }, (_, hour) => {
+  const start = String(hour).padStart(2, '0');
+  const end = String((hour + 1) % 24).padStart(2, '0');
+  return `${start} - ${end}`;
+});
+
+const LEGACY_AREA_MAP = {
+  kitchen: 'Cozinha',
+  general: 'Rota de Validade'
+};
+
+export function normalizeRouteAreas(areas = []) {
+  const source = Array.isArray(areas) ? areas : areas ? [areas] : [];
+  return [...new Set(source.map(area => LEGACY_AREA_MAP[area] || String(area).trim()).filter(Boolean))];
+}
+
+export function normalizeRouteItem(item = {}) {
+  const areas = normalizeRouteAreas(item.areas || item.area || []);
+  const oldLocation = String(item.location || '').trim();
+  const locationDetail = item.locationDetail || (
+    oldLocation && !areas.includes(oldLocation) && !Object.values(LEGACY_AREA_MAP).includes(oldLocation)
+      ? oldLocation
+      : ''
+  );
+  return {
+    ...item,
+    areas,
+    location: areas[0] || oldLocation,
+    locationDetail
+  };
+}
+
 export function localDateISO(date = new Date()) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -11,6 +43,11 @@ export function dateLabel(dateISO) {
   return new Date(year, month - 1, day).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+export function shortTimeLabel(iso) {
+  if (!iso) return '';
+  return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
 export function createShiftRecord({ date, type, id = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`, createdAt = new Date().toISOString() }) {
   if (!date || !['day', 'night'].includes(type)) throw new Error('Informe a data e escolha Diurno ou Noturno.');
   const typeLabel = type === 'day' ? 'Diurno' : 'Noturno';
@@ -21,8 +58,10 @@ export function createShiftRecord({ date, type, id = globalThis.crypto?.randomUU
     title: `${dateLabel(date)} · ${typeLabel}`,
     createdAt,
     updatedAt: createdAt,
-    projection: { peakStart: '', peakEnd: '', clients: '', products: '' },
+    projection: { peakRange: '', gcs: '', clients: '', products: '', people: '', peakStart: '', peakEnd: '' },
     routeChecks: {},
+    routeRuns: [],
+    routeRunSelection: {},
     taskProgress: {},
     waste: [],
     notes: ''
@@ -30,11 +69,16 @@ export function createShiftRecord({ date, type, id = globalThis.crypto?.randomUU
 }
 
 export function filterRouteItems(items, filter = 'all') {
+  const all = filter === 'all' || filter === '__all__';
   return [...items]
-    .filter(item => item.active !== false && (filter === 'all' || (item.areas || []).includes(filter)))
+    .map(normalizeRouteItem)
+    .filter(item => item.active !== false && (all || item.areas.includes(filter)))
     .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.name).localeCompare(String(b.name), 'pt-BR'));
 }
 
 export function validateBackupShape(backup) {
-  return Boolean(backup && backup.app === 'plano-chao-cozinha' && backup.schemaVersion === 1 && backup.data && ['shifts', 'routes', 'tasks'].every(key => Array.isArray(backup.data[key])));
+  const coreLists = ['shifts', 'routes', 'tasks'];
+  if (!backup || backup.app !== 'plano-chao-cozinha' || ![1, 2].includes(backup.schemaVersion) || !backup.data) return false;
+  if (!coreLists.every(key => Array.isArray(backup.data[key]))) return false;
+  return backup.schemaVersion === 1 || Array.isArray(backup.data.settings);
 }

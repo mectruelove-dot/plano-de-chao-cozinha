@@ -1,27 +1,24 @@
-# Plano de Chão — Cozinha
+# Plano de Chão
 
-PWA local e mobile-first para organizar registros pessoais de plantão. Não usa login, backend, banco remoto ou envio automático.
+PWA mobile-first, sem backend, para organizar plantões locais no celular. Não usa login, banco remoto nem envio automático.
 
-## Escopo desta primeira versão
+## Recursos
 
-- Criar plantões Diurno ou Noturno por data; um registro novo não substitui os anteriores.
-- Anotar horário/faixa do pico, clientes projetados e produtos/sanduíches consultados no relatório impresso da semana -1.
-- Conferir itens iniciais editáveis das rotas Cozinha e Geral; adicionar, editar, remover e reordenar.
-- Registrar tarefas/Missões editáveis, ambientação de pães e conferência do sistema de cubas.
-- Anotar desperdício somente por produto e quantidade.
-- Exportar/importar backup JSON pelo Histórico.
-- Selecionar fotos e abrir o compartilhamento manual do celular quando o navegador suportar. Escolha WhatsApp e o grupo manualmente.
+- Plantões Diurno/Noturno com histórico e projeções de pico por faixa horária (`00 - 01` até `23 - 00`), GC's, produtos e pessoas.
+- Rotas em Cozinha, Balcão, Rota de Validade, Drive-Thru e Delivery. Os filtros/categorias podem ser editados; um item pode aparecer em mais de uma área.
+- Rodadas de rota independentes, numeradas e salvas com os checks no plantão.
+- Missões persistentes entre plantões até remoção, com conclusão registrada por plantão; ambientação dos pães 1 e 2 é separada.
+- Fotos selecionadas junto ao item da rota ou tarefa, removíveis individualmente, com compartilhamento manual pelo menu do aparelho.
+- Desperdício por produto e quantidade, backup JSON e importação de backups v1/v2 sem sobrescrever registros locais que não constem no arquivo.
 
-O chart continua na folha A4 com caneta. Tempos, relatório de copiar/colar, breaks e envio automático não fazem parte desta etapa. A lista inicial de rota veio das anotações do usuário e não é uma ordem ou padrão oficial validado. Os itens detalhados dos checklists em PDF ainda precisam ser confirmados antes de cadastrá-los.
+O chart continua na folha A4 com caneta. Tempos, breaks e envio automático não fazem parte do app. A lista inicial de rotas veio das anotações do usuário e não representa uma sequência ou padrão oficial validado.
 
-## Dados e privacidade
+## Fotos e compartilhamento
 
-Os registros ficam no IndexedDB do navegador deste aparelho. Sem backend, o Moto G34 e o iPhone têm históricos separados; transfira dados exportando e importando o backup. A importação atualiza registros com o mesmo ID e mantém registros locais que não existam no arquivo. O backup contém plantões, projeções, configuração de rotas/tarefas e desperdícios. As fotos selecionadas para compartilhar ficam somente em memória enquanto a tela permanece aberta e não entram no backup; use o grupo “ROTA” do WhatsApp para conservar as evidências enviadas.
+O app não impõe um limite fixo ao número de fotos na fila, mas isso não garante que o navegador, a memória do celular ou o WhatsApp aceitem 100 fotos numa única ação. O compartilhamento é sempre manual. Se o menu nativo não aceitar o lote, a fila permanece e cada foto pode ser baixada individualmente para anexação. As fotos ficam apenas em memória enquanto o app está aberto e não entram no histórico nem no backup.
 
-Faça backups periódicos. Apagar os dados do navegador ou desinstalar/limpar o perfil pode remover o histórico local.
+## Dados e instalação
 
-## Instalação e teste
+Os dados ficam no IndexedDB deste aparelho. O Moto G34 e o iPhone mantêm históricos separados; para transferir dados, exporte e importe o backup. A atualização do banco mantém os registros existentes e aceita arquivos de backup da versão anterior.
 
-O PWA está preparado para cache offline após a primeira abertura em contexto seguro (HTTPS ou `localhost`). Abrir o arquivo diretamente (`file://`) não ativa service worker. Acessar por IP local da rede Wi‑Fi em HTTP também não garante instalação/offline. A hospedagem não foi escolhida nem publicada; antes disso, conferir custo e compatibilidade. Em Safari no iPhone, use o menu Compartilhar > Adicionar à Tela de Início; em Chrome no Android, use “Instalar app” ou “Adicionar à tela inicial”, quando disponível.
-
-A captura de câmera e o compartilhamento de várias fotos dependem do navegador e serão validados nos aparelhos Moto G34 5G e iPhone 11. Se o compartilhamento de arquivos não estiver disponível, o app baixa as imagens para anexação manual.
+O service worker prepara cache offline após a primeira abertura online em HTTPS. Instale o app pelo navegador compatível. O funcionamento offline, câmera e compartilhamento precisam ser verificados em cada aparelho; compatibilidade pode variar por sistema e navegador.

@@ -1,6 +1,10 @@
+import { DEFAULT_ROUTE_CATEGORIES } from './data.js';
+
 const DB_NAME = 'plano-chao-cozinha';
-const DB_VERSION = 1;
-const STORE_NAMES = ['shifts', 'routes', 'tasks'];
+const DB_VERSION = 2;
+const STORE_NAMES = ['shifts', 'routes', 'tasks', 'settings'];
+const BACKUP_CORE_STORES = ['shifts', 'routes', 'tasks'];
+const ROUTE_CATEGORIES_ID = 'route-categories';
 
 export function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -50,10 +54,43 @@ export function deleteOne(db, storeName, id) {
   });
 }
 
+async function migrateBreadTasks(db) {
+  const tasks = await getAll(db, 'tasks');
+  const legacyBread = tasks.find(task => task.id === 'task-paes');
+  const firstExists = tasks.some(task => task.id === 'task-paes-1');
+  const secondExists = tasks.some(task => task.id === 'task-paes-2');
+  if (legacyBread) {
+    const oldMax = Math.max(1, Number(legacyBread.maxPerShift) || 1);
+    const first = { ...legacyBread, id: 'task-paes-1', title: 'Ambientar pães 1', type: 'check', maxPerShift: 1, active: true };
+    const second = { ...legacyBread, id: 'task-paes-2', title: 'Ambientar pães 2', type: 'check', maxPerShift: 1, active: true, order: (Number(legacyBread.order) || 10) + 1 };
+    await saveOne(db, 'tasks', first);
+    if (!secondExists) await saveOne(db, 'tasks', second);
+    await deleteOne(db, 'tasks', 'task-paes');
+    const shifts = await getAll(db, 'shifts');
+    for (const shift of shifts) {
+      const progress = shift.taskProgress || {};
+      const legacy = progress['task-paes'];
+      const count = Math.max(0, Number(legacy?.count) || 0);
+      const nextProgress = { ...progress };
+      delete nextProgress['task-paes'];
+      if (count > 0) nextProgress['task-paes-1'] = { ...legacy, count: 1 };
+      if (oldMax > 1 && count > 1 && !nextProgress['task-paes-2']) nextProgress['task-paes-2'] = { count: 1, updatedAt: legacy.updatedAt || shift.updatedAt || shift.createdAt };
+      if (legacy) await saveOne(db, 'shifts', { ...shift, taskProgress: nextProgress });
+    }
+  } else if (firstExists && !secondExists) {
+    const bread = tasks.find(task => task.id === 'task-paes-1');
+    await saveOne(db, 'tasks', { ...bread, id: 'task-paes-2', title: 'Ambientar pães 2', type: 'check', maxPerShift: 1, active: true, order: (Number(bread.order) || 10) + 1 });
+  }
+}
+
 export async function seedIfEmpty(db, routes, tasks) {
-  const [savedRoutes, savedTasks] = await Promise.all([getAll(db, 'routes'), getAll(db, 'tasks')]);
+  const savedRoutes = await getAll(db, 'routes');
+  const savedTasks = await getAll(db, 'tasks');
   if (savedRoutes.length === 0) for (const item of routes) await saveOne(db, 'routes', { ...item, editable: true, createdAt: new Date().toISOString() });
   if (savedTasks.length === 0) for (const item of tasks) await saveOne(db, 'tasks', { ...item, editable: true, createdAt: new Date().toISOString() });
+  await migrateBreadTasks(db);
+  const categories = await getOne(db, 'settings', ROUTE_CATEGORIES_ID);
+  if (!categories) await saveOne(db, 'settings', { id: ROUTE_CATEGORIES_ID, value: [...DEFAULT_ROUTE_CATEGORIES] });
 }
 
 export async function exportBackup(db) {
@@ -65,20 +102,23 @@ export async function exportBackup(db) {
 export function parseBackup(text) {
   let parsed;
   try { parsed = JSON.parse(text); } catch { throw new Error('O arquivo não parece ser um backup JSON válido.'); }
-  if (parsed?.app !== DB_NAME || parsed?.schemaVersion !== DB_VERSION || !parsed.data) throw new Error('Este backup não pertence a esta versão do Plano de Chão.');
-  for (const name of STORE_NAMES) if (!Array.isArray(parsed.data[name])) throw new Error(`Backup incompleto: lista ${name} ausente.`);
+  if (parsed?.app !== DB_NAME || ![1, 2].includes(parsed.schemaVersion) || !parsed.data) throw new Error('Este backup não pertence a uma versão compatível do Plano de Chão.');
+  for (const name of BACKUP_CORE_STORES) if (!Array.isArray(parsed.data[name])) throw new Error(`Backup incompleto: lista ${name} ausente.`);
+  if (parsed.schemaVersion === 2 && !Array.isArray(parsed.data.settings)) throw new Error('Backup incompleto: lista settings ausente.');
+  if (!Array.isArray(parsed.data.settings)) parsed.data.settings = [];
   return parsed;
 }
 
 export async function importBackup(db, text) {
   const backup = parseBackup(text);
-  const counts = { shifts: 0, routes: 0, tasks: 0 };
+  const counts = { shifts: 0, routes: 0, tasks: 0, settings: 0 };
   for (const name of STORE_NAMES) {
-    for (const item of backup.data[name]) {
+    for (const item of backup.data[name] || []) {
       if (!item || typeof item.id !== 'string') continue;
       await saveOne(db, name, item);
       counts[name]++;
     }
   }
+  await migrateBreadTasks(db);
   return counts;
 }
