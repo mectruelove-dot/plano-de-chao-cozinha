@@ -1,6 +1,6 @@
 import { openDatabase, getAll, getOne, saveOne, deleteOne, seedIfEmpty, exportBackup, importBackup } from './db.js';
 import { DEFAULT_LAUNCH_CONFIG, DEFAULT_ROUTE_CATEGORIES, ROUTE_SEED, TASK_CATEGORIES, TASK_SEED } from './data.js';
-import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption } from './model.js';
+import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption, DEFAULT_REPORT_TEMPLATE, normalizeReportTemplate, buildReportText } from './model.js';
 import { shareFiles, downloadFile } from './photos.js';
 
 const ACTIVE_KEY = 'plano-cozinha-active-shift';
@@ -17,6 +17,12 @@ let activeLaunchCategory = 'waste-incomplete';
 let taskFilter = 'Cozinha';
 let toastTimer;
 let projectionEditing = false;
+let reportTemplate = null;
+let reportDraft = null;
+let reportDraftOwner = null;
+let reportTemplateEditDraft = null;
+let reportMode = 'home';
+let reportDraftSaveTimer;
 const routePhotoQueue = new Map();
 const taskPhotoQueue = new Map();
 const wastePhotoQueue = new Map();
@@ -75,6 +81,58 @@ async function loadPhotoCaptionTemplates() {
   photoCaptionTemplates = normalizePhotoCaptionTemplates(setting?.value);
 }
 
+async function loadReportTemplate() {
+  const setting = await getOne(db, 'settings', 'report-template');
+  reportTemplate = normalizeReportTemplate(setting?.value || DEFAULT_REPORT_TEMPLATE);
+  if (!setting) await saveOne(db, 'settings', { id: 'report-template', value: reportTemplate });
+}
+
+function createReportDraft() {
+  const today = new Date();
+  return {
+    values: {},
+    includeSections: { month: false },
+    monthStart: '1',
+    monthEnd: today.getDate() > 1 ? String(today.getDate() - 1) : ''
+  };
+}
+
+function normalizeReportDraft(value) {
+  const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const blank = createReportDraft();
+  return {
+    ...blank,
+    ...source,
+    values: source.values && typeof source.values === 'object' && !Array.isArray(source.values) ? { ...source.values } : {},
+    includeSections: source.includeSections && typeof source.includeSections === 'object' && !Array.isArray(source.includeSections) ? { ...blank.includeSections, ...source.includeSections } : { ...blank.includeSections }
+  };
+}
+
+async function loadReportDraft() {
+  const owner = activeShift?.id || '';
+  const saved = activeShift ? activeShift.reportDraft : (await getOne(db, 'settings', 'report-draft'))?.value;
+  reportDraft = normalizeReportDraft(saved);
+  reportDraftOwner = owner;
+}
+
+async function saveReportDraft() {
+  if (!reportDraft) return;
+  if (activeShift) {
+    await saveShift({ reportDraft });
+    reportDraftOwner = activeShift.id;
+  } else {
+    await saveOne(db, 'settings', { id: 'report-draft', value: reportDraft });
+    reportDraftOwner = '';
+  }
+}
+
+function reportDraftHasData(draft = reportDraft) {
+  return Boolean(draft && (
+    Object.values(draft.values || {}).some(value => String(value ?? '').trim()) ||
+    Object.values(draft.includeSections || {}).some(Boolean)
+  ));
+}
+
 async function savePhotoCaptionTemplate(key, caption) {
   photoCaptionTemplates = { ...photoCaptionTemplates, [key]: String(caption ?? '') };
   await saveOne(db, 'settings', { id: 'photo-captions', value: photoCaptionTemplates });
@@ -122,7 +180,7 @@ function pageHeading(title) {
 }
 
 function quickLinksMarkup() {
-  return `<section class="card shortcut-card"><h2>Acesso rápido</h2><div class="shortcut-list"><button type="button" class="secondary" data-view="kitchen">Operação</button><button type="button" class="secondary" data-view="routes">Rotas</button><button type="button" class="secondary" data-view="launches">Lançamentos</button><button type="button" class="secondary" data-view="tasks">Tarefas</button><button type="button" class="quiet" data-view="history">Histórico</button></div></section>`;
+  return `<section class="card shortcut-card"><h2>Acesso rápido</h2><div class="shortcut-list"><button type="button" class="secondary" data-view="kitchen">Operação</button><button type="button" class="secondary" data-view="routes">Rotas</button><button type="button" class="secondary" data-view="launches">Lançamentos</button><button type="button" class="secondary" data-view="tasks">Tarefas</button><button type="button" class="secondary" data-view="reports">Relatórios</button><button type="button" class="quiet" data-view="history">Histórico</button></div></section>`;
 }
 
 function closeTopMenu() {
@@ -252,7 +310,236 @@ function render() {
   else if (currentView === 'launches') renderLaunches();
   else if (currentView === 'routes') renderRoutes();
   else if (currentView === 'tasks') renderTasks();
+  else if (currentView === 'reports') renderReports();
   else renderHistory();
+}
+
+function reportHomeCardMarkup() {
+  const actions = reportMode === 'edit' ? '' : '<div class="action-row"><button type="button" class="secondary small-button" data-report-new>Novo relatório</button><button type="button" class="quiet small-button" data-report-edit>Editar modelo</button></div>';
+  return `<section class="card shift-card report-home-card"><div><strong>${esc(reportTemplate.displayTitle)}</strong><span>${esc(reportTemplate.reportHeading)}</span></div>${actions}</section>`;
+}
+
+function reportSectionHeading(section) {
+  return section.id === 'shift' && activeShift ? `${section.title} ${shiftTypeLabel(activeShift.type)}` : section.title;
+}
+
+function reportValueFieldMarkup(field, scope = 'other') {
+  const key = scope === 'other' ? field.id : `${scope}:${field.id}`;
+  const value = reportDraft.values?.[key] ?? '';
+  const suffix = field.prefix ? ` (${field.prefix.trim()})` : '';
+  return `<label class="field report-value-field"><span>${esc(field.label + suffix)}</span><input type="text" data-report-value="${esc(key)}" value="${esc(value)}" autocomplete="off"></label>`;
+}
+
+function reportSectionFormMarkup(section) {
+  const included = !section.optional || reportDraft.includeSections?.[section.id] === true;
+  const period = section.dateRange ? `<div class="report-period-row"><label class="field"><span>De (dia)</span><input type="number" min="1" max="31" inputmode="numeric" data-report-month="start" value="${esc(reportDraft.monthStart)}"></label><label class="field"><span>Até (dia)</span><input type="number" min="1" max="31" inputmode="numeric" data-report-month="end" value="${esc(reportDraft.monthEnd)}"></label></div>` : '';
+  const fields = section.fields.map(field => reportValueFieldMarkup(field, section.id)).join('');
+  return `<section class="card report-section"><h2>${esc(reportSectionHeading(section))}</h2>${section.optional ? `<label class="report-include-toggle"><input type="checkbox" data-report-section-toggle="${esc(section.id)}" ${included ? 'checked' : ''}><span>Incluir esta seção no relatório</span></label>` : ''}${included ? `${period}<div class="report-fields">${fields || '<p class="muted-note">Nenhum campo configurado.</p>'}</div>` : '<p class="muted-note">Esta seção não aparecerá no COPY enquanto estiver desmarcada.</p>'}</section>`;
+}
+
+function reportFormMarkup() {
+  const sections = reportTemplate.sections.map(reportSectionFormMarkup).join('');
+  const otherFields = reportTemplate.otherFields.map(field => reportValueFieldMarkup(field, 'other')).join('');
+  const text = buildReportText(reportTemplate, reportDraft, { shiftLabel: activeShift ? shiftTypeLabel(activeShift.type) : '' });
+  const todos = reportTemplate.footer.trim() ? `<label class="report-include-toggle"><input type="checkbox" data-report-todos ${(reportDraft.includeTodos ?? reportTemplate.includeTodos) ? 'checked' : ''}><span>Incluir ${esc(reportTemplate.footer)}</span></label>` : '';
+  return `<section class="card report-compose-card"><div class="row"><h2>Novo relatório</h2><button type="button" class="quiet small-button" data-report-back>Voltar</button></div><p>Tempos vazios aparecem como “Sem acesso❌”. A seção do mês só aparece se ao menos um tempo for preenchido.</p></section>${sections}<section class="card report-section"><h2>${esc(reportTemplate.otherTitle)}</h2><div class="report-fields">${otherFields || '<p class="muted-note">Nenhum campo configurado.</p>'}</div>${todos}</section><section class="card report-preview-card"><h2>Prévia para copiar</h2><pre id="reportPreview" class="report-preview" aria-live="off">${esc(text)}</pre><button type="button" class="primary wide-button" id="copyReport">Copiar relatório</button></section>`;
+}
+
+function reportTemplateFieldRowMarkup(field, scope, index, count) {
+  const prefix = scope === 'other' ? `<label class="field report-prefix-field"><span>Prefixo</span><input type="text" data-report-template-prefix="${esc(field.id)}" value="${esc(field.prefix || '')}"></label>` : '';
+  return `<div class="report-template-field-row"><label class="field"><span>Nome do campo</span><input type="text" data-report-template-scope="${esc(scope)}" data-report-template-field="${esc(field.id)}" value="${esc(field.label)}"></label>${prefix}<div class="report-template-field-actions"><button type="button" class="icon-button" data-report-move-field="${esc(field.id)}" data-report-scope="${esc(scope)}" data-delta="-1" aria-label="Mover ${esc(field.label)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-report-move-field="${esc(field.id)}" data-report-scope="${esc(scope)}" data-delta="1" aria-label="Mover ${esc(field.label)} para baixo" ${index === count - 1 ? 'disabled' : ''}>↓</button><button type="button" class="danger small-button" data-report-remove-field="${esc(field.id)}" data-report-scope="${esc(scope)}">Remover</button></div></div>`;
+}
+
+function reportTemplateEditorMarkup() {
+  const config = reportTemplateEditDraft;
+  const sections = config.sections.map(section => `<section class="card report-template-section"><h2>${esc(section.title)}</h2><label class="field"><span>Título da seção</span><input type="text" data-report-section-title="${esc(section.id)}" value="${esc(section.title)}"></label>${section.dateRange ? '<p class="muted-note">Seção mensal: o período sugerido termina no último dia completo e pode ser alterado ao preencher o relatório.</p>' : ''}<div class="report-template-fields">${section.fields.map((field, index) => reportTemplateFieldRowMarkup(field, section.id, index, section.fields.length)).join('')}</div><button type="button" class="secondary small-button" data-report-add-field="${esc(section.id)}">Adicionar tempo</button></section>`).join('');
+  const otherFields = config.otherFields.map((field, index) => reportTemplateFieldRowMarkup(field, 'other', index, config.otherFields.length)).join('');
+  return `<section class="card report-template-editor"><h2>Editar modelo</h2><label class="field"><span>Título editável da aba</span><input type="text" data-report-display-title value="${esc(config.displayTitle)}" required></label><label class="field"><span>Título enviado no WhatsApp</span><input type="text" data-report-heading value="${esc(config.reportHeading)}" required></label>${sections}<button type="button" class="secondary wide-button" data-report-add-time-all>Adicionar tempo a todos os períodos</button><p class="muted-note">Cria um campo independente de última hora, dia, plantão e mês.</p><section class="card report-template-section"><h2>Outras informações</h2><label class="field"><span>Título da seção</span><input type="text" data-report-other-title value="${esc(config.otherTitle)}"></label><div class="report-template-fields">${otherFields}</div><button type="button" class="secondary small-button" data-report-add-other>Adicionar informação</button><label class="report-include-toggle"><input type="checkbox" data-report-include-todos ${config.includeTodos ? 'checked' : ''}><span>Incluir ${esc(config.footer || '@todos')}</span></label><label class="field"><span>Texto final</span><input type="text" data-report-footer value="${esc(config.footer)}"></label></section><div class="action-row"><button type="button" class="primary" data-report-template-save>Salvar modelo</button><button type="button" class="quiet" data-report-template-cancel>Cancelar</button></div></section>`;
+}
+
+function collectReportTemplateEditor() {
+  const config = reportTemplateEditDraft;
+  const fieldList = (scope, original) => [...document.querySelectorAll('[data-report-template-scope]')]
+    .filter(input => input.dataset.reportTemplateScope === scope)
+    .map(input => {
+      const field = original.find(item => item.id === input.dataset.reportTemplateField) || { id: input.dataset.reportTemplateField, prefix: '' };
+      const prefixInput = [...document.querySelectorAll('[data-report-template-prefix]')].find(item => item.dataset.reportTemplatePrefix === field.id);
+      return { ...field, label: input.value, prefix: prefixInput?.value ?? field.prefix ?? '' };
+    });
+  const sections = config.sections.map(section => {
+    const title = [...document.querySelectorAll('[data-report-section-title]')].find(input => input.dataset.reportSectionTitle === section.id)?.value ?? section.title;
+    return { ...section, title, fields: fieldList(section.id, section.fields) };
+  });
+  return normalizeReportTemplate({
+    ...config,
+    displayTitle: document.querySelector('[data-report-display-title]')?.value ?? config.displayTitle,
+    reportHeading: document.querySelector('[data-report-heading]')?.value ?? config.reportHeading,
+    sections,
+    otherTitle: document.querySelector('[data-report-other-title]')?.value ?? config.otherTitle,
+    otherFields: fieldList('other', config.otherFields),
+    includeTodos: document.querySelector('[data-report-include-todos]')?.checked === true,
+    footer: document.querySelector('[data-report-footer]')?.value ?? config.footer
+  });
+}
+
+function reportFieldsForScope(config, scope) {
+  return scope === 'other' ? config.otherFields : config.sections.find(section => section.id === scope)?.fields || [];
+}
+
+function setReportFieldsForScope(config, scope, fields) {
+  if (scope === 'other') config.otherFields = fields;
+  else config.sections = config.sections.map(section => section.id === scope ? { ...section, fields } : section);
+}
+
+function bindReportTemplateEditor() {
+  document.querySelector('[data-report-add-time-all]')?.addEventListener('click', () => {
+    const config = collectReportTemplateEditor();
+    const id = makeLocalId('report-metric');
+    config.sections = config.sections.map(section => ({ ...section, fields: [...section.fields, { id, label: 'Novo tempo', prefix: '' }] }));
+    reportTemplateEditDraft = config;
+    renderReports();
+  });
+  document.querySelectorAll('[data-report-add-field]').forEach(button => button.addEventListener('click', () => {
+    const config = collectReportTemplateEditor();
+    const sectionId = button.dataset.reportAddField;
+    const section = config.sections.find(item => item.id === sectionId);
+    if (!section) return;
+    section.fields.push({ id: makeLocalId('report-metric'), label: 'Novo tempo', prefix: '' });
+    reportTemplateEditDraft = config;
+    renderReports();
+  }));
+  document.querySelector('[data-report-add-other]')?.addEventListener('click', () => {
+    const config = collectReportTemplateEditor();
+    config.otherFields.push({ id: makeLocalId('report-field'), label: 'Nova informação', prefix: '' });
+    reportTemplateEditDraft = config;
+    renderReports();
+  });
+  document.querySelectorAll('[data-report-remove-field]').forEach(button => button.addEventListener('click', () => {
+    const config = collectReportTemplateEditor();
+    const scope = button.dataset.reportScope;
+    const fields = reportFieldsForScope(config, scope).filter(field => field.id !== button.dataset.reportRemoveField);
+    setReportFieldsForScope(config, scope, fields);
+    reportTemplateEditDraft = config;
+    renderReports();
+  }));
+  document.querySelectorAll('[data-report-move-field]').forEach(button => button.addEventListener('click', () => {
+    const config = collectReportTemplateEditor();
+    const scope = button.dataset.reportScope;
+    const fields = reportFieldsForScope(config, scope);
+    const index = fields.findIndex(field => field.id === button.dataset.reportMoveField);
+    const target = index + Number(button.dataset.delta);
+    if (index < 0 || target < 0 || target >= fields.length) return;
+    [fields[index], fields[target]] = [fields[target], fields[index]];
+    setReportFieldsForScope(config, scope, fields);
+    reportTemplateEditDraft = config;
+    renderReports();
+  }));
+  document.querySelector('[data-report-template-save]')?.addEventListener('click', async () => {
+    const next = collectReportTemplateEditor();
+    if (!next.displayTitle || !next.reportHeading) { showToast('Preencha os títulos do relatório.'); return; }
+    try {
+      reportTemplate = next;
+      await saveOne(db, 'settings', { id: 'report-template', value: reportTemplate });
+      reportTemplateEditDraft = null;
+      reportMode = 'home';
+      showToast('Modelo do relatório salvo.');
+      renderReports();
+    } catch {
+      showToast('Não foi possível salvar o modelo neste aparelho.');
+    }
+  });
+  document.querySelector('[data-report-template-cancel]')?.addEventListener('click', () => {
+    reportTemplateEditDraft = null;
+    reportMode = 'home';
+    renderReports();
+  });
+}
+
+function collectReportDraftFromForm() {
+  const next = normalizeReportDraft(reportDraft);
+  for (const input of document.querySelectorAll('[data-report-value]')) next.values[input.dataset.reportValue] = input.value;
+  for (const input of document.querySelectorAll('[data-report-section-toggle]')) next.includeSections[input.dataset.reportSectionToggle] = input.checked;
+  const start = document.querySelector('[data-report-month="start"]');
+  const end = document.querySelector('[data-report-month="end"]');
+  if (start) next.monthStart = start.value;
+  if (end) next.monthEnd = end.value;
+  const todos = document.querySelector('[data-report-todos]');
+  if (todos) next.includeTodos = todos.checked;
+  reportDraft = next;
+  return next;
+}
+
+function scheduleReportDraftSave() {
+  clearTimeout(reportDraftSaveTimer);
+  reportDraftSaveTimer = setTimeout(() => saveReportDraft().catch(() => showToast('Não foi possível salvar o rascunho.')), 250);
+}
+
+function updateReportPreview() {
+  const draft = collectReportDraftFromForm();
+  const preview = document.querySelector('#reportPreview');
+  if (preview) preview.textContent = buildReportText(reportTemplate, draft, { shiftLabel: activeShift ? shiftTypeLabel(activeShift.type) : '' });
+  scheduleReportDraftSave();
+}
+
+async function copyReportToClipboard() {
+  const draft = collectReportDraftFromForm();
+  let saved = true;
+  try { await saveReportDraft(); } catch { saved = false; }
+  const text = buildReportText(reportTemplate, draft, { shiftLabel: activeShift ? shiftTypeLabel(activeShift.type) : '' });
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+    else {
+      const field = document.createElement('textarea');
+      field.value = text;
+      field.setAttribute('readonly', '');
+      field.style.position = 'fixed';
+      field.style.opacity = '0';
+      document.body.append(field);
+      field.select();
+      const copied = document.execCommand('copy');
+      field.remove();
+      if (!copied) throw new Error('Clipboard indisponível.');
+    }
+    showToast(saved ? 'Relatório copiado. Cole no grupo do WhatsApp.' : 'Relatório copiado, mas o rascunho não foi salvo neste aparelho.');
+  } catch {
+    showToast('Não foi possível copiar; selecione o texto da prévia manualmente.');
+  }
+}
+
+async function startNewReport() {
+  if (reportDraftHasData() && !confirm('Iniciar um relatório novo? Os campos deste rascunho serão limpos.')) return;
+  reportDraft = createReportDraft();
+  reportDraftOwner = activeShift?.id || '';
+  reportMode = 'compose';
+  try { await saveReportDraft(); } catch { showToast('Não foi possível salvar o rascunho inicial.'); }
+  renderReports();
+}
+
+async function renderReports() {
+  if (!reportTemplate) await loadReportTemplate();
+  const owner = activeShift?.id || '';
+  if (reportDraftOwner !== owner || !reportDraft) await loadReportDraft();
+  if (reportMode === 'edit') {
+    main.innerHTML = `${pageHeading('Relatórios')}${reportHomeCardMarkup()}${reportTemplateEditorMarkup()}`;
+    bindReportTemplateEditor();
+    return;
+  }
+  if (reportMode === 'compose') {
+    main.innerHTML = `${pageHeading('Relatórios')}${reportHomeCardMarkup()}${reportFormMarkup()}`;
+    document.querySelector('[data-report-new]')?.addEventListener('click', startNewReport);
+    document.querySelector('[data-report-edit]')?.addEventListener('click', () => { reportTemplateEditDraft = normalizeReportTemplate(reportTemplate); reportMode = 'edit'; renderReports(); });
+    document.querySelector('[data-report-back]')?.addEventListener('click', () => { reportMode = 'home'; renderReports(); });
+    document.querySelectorAll('[data-report-value],[data-report-month]').forEach(input => input.addEventListener('input', updateReportPreview));
+    document.querySelectorAll('[data-report-section-toggle]').forEach(input => input.addEventListener('change', () => { collectReportDraftFromForm(); renderReports(); scheduleReportDraftSave(); }));
+    document.querySelector('[data-report-todos]')?.addEventListener('change', updateReportPreview);
+    document.querySelector('#copyReport')?.addEventListener('click', copyReportToClipboard);
+    return;
+  }
+  const draftAction = reportDraftHasData() ? '<section class="card report-resume-card"><h2>Rascunho salvo</h2><p>Você pode continuar o preenchimento ou iniciar outro relatório.</p><button type="button" class="secondary wide-button" data-report-resume>Continuar relatório</button></section>' : '<section class="card report-intro-card"><p>Crie o relatório de tempos, confira a prévia e copie o texto para enviar manualmente no WhatsApp.</p></section>';
+  main.innerHTML = `${pageHeading('Relatórios')}${reportHomeCardMarkup()}${draftAction}`;
+  document.querySelector('[data-report-new]')?.addEventListener('click', startNewReport);
+  document.querySelector('[data-report-edit]')?.addEventListener('click', () => { reportTemplateEditDraft = normalizeReportTemplate(reportTemplate); reportMode = 'edit'; renderReports(); });
+  document.querySelector('[data-report-resume]')?.addEventListener('click', () => { reportMode = 'compose'; renderReports(); });
 }
 
 function renderShift() {
@@ -1033,7 +1320,9 @@ async function renderHistory() {
       await loadCategories();
       await loadLaunchConfig();
       await loadPhotoCaptionTemplates();
+      await loadReportTemplate();
       await loadActiveShift();
+      reportDraftOwner = null;
       showToast(`Importado: ${counts.shifts} plantão(ões), ${counts.routes} rotas, ${counts.tasks} tarefas.`);
       renderHistory();
     } catch (error) {
@@ -1081,6 +1370,7 @@ async function start() {
     await loadCategories();
     await loadLaunchConfig();
     await loadPhotoCaptionTemplates();
+    await loadReportTemplate();
     await loadActiveShift();
     document.querySelectorAll('.nav-button').forEach(button => button.addEventListener('click', () => navTo(button.dataset.view)));
     bindTopMenu();

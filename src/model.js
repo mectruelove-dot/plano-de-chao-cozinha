@@ -80,6 +80,103 @@ export function resolvePhotoCaption(key, fallback, templates = {}) {
     : String(fallback ?? '');
 }
 
+const DEFAULT_REPORT_METRICS = [
+  { id: 'mfy', label: 'MFY' },
+  { id: 'oepe', label: 'OEPE' },
+  { id: 'r2p', label: 'R2P' },
+  { id: 'delivery', label: 'Delivery' }
+];
+
+export const DEFAULT_REPORT_TEMPLATE = {
+  displayTitle: 'Relatório Tempos',
+  reportHeading: 'Acompanhamento Loja (DCR)',
+  sections: [
+    { id: 'last-hour', title: 'Tempos acumulados última hora', optional: false, dateRange: false, fields: DEFAULT_REPORT_METRICS },
+    { id: 'day', title: 'Tempos acumulados do dia', optional: false, dateRange: false, fields: DEFAULT_REPORT_METRICS },
+    { id: 'shift', title: 'Tempos acumulados do plantão', optional: false, dateRange: false, fields: DEFAULT_REPORT_METRICS },
+    { id: 'month', title: 'Tempos acumulados do mês', optional: true, dateRange: true, fields: DEFAULT_REPORT_METRICS }
+  ],
+  otherTitle: 'Outras',
+  otherFields: [
+    { id: 'current-sales', label: 'Venda do Atual', prefix: 'R$ ' },
+    { id: 'gp', label: 'G.P.', prefix: '' },
+    { id: 'ga', label: 'G.A.', prefix: '' }
+  ],
+  includeTodos: true,
+  footer: '@todos'
+};
+
+function normalizeReportFields(value, fallback = []) {
+  const fields = Array.isArray(value) ? value : fallback;
+  return fields.map((field, index) => ({
+    id: String(field?.id || `field-${index + 1}`),
+    label: String(field?.label || '').trim(),
+    prefix: String(field?.prefix || '')
+  })).filter(field => field.label);
+}
+
+export function normalizeReportTemplate(value) {
+  const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const sourceSections = Array.isArray(source.sections) ? source.sections : DEFAULT_REPORT_TEMPLATE.sections;
+  const sections = sourceSections.map((section, index) => {
+    const fallback = DEFAULT_REPORT_TEMPLATE.sections.find(item => item.id === section?.id) || DEFAULT_REPORT_TEMPLATE.sections[index];
+    return {
+      id: String(section?.id || fallback?.id || `section-${index + 1}`),
+      title: String(section?.title || fallback?.title || '').trim(),
+      optional: typeof section?.optional === 'boolean' ? section.optional : (fallback?.optional === true),
+      dateRange: typeof section?.dateRange === 'boolean' ? section.dateRange : (fallback?.dateRange === true),
+      fields: normalizeReportFields(section?.fields, fallback?.fields || [])
+    };
+  }).filter(section => section.title);
+  return {
+    displayTitle: String(source.displayTitle || DEFAULT_REPORT_TEMPLATE.displayTitle).trim() || DEFAULT_REPORT_TEMPLATE.displayTitle,
+    reportHeading: String(source.reportHeading || DEFAULT_REPORT_TEMPLATE.reportHeading).trim() || DEFAULT_REPORT_TEMPLATE.reportHeading,
+    sections,
+    otherTitle: String(source.otherTitle || DEFAULT_REPORT_TEMPLATE.otherTitle).trim() || DEFAULT_REPORT_TEMPLATE.otherTitle,
+    otherFields: normalizeReportFields(source.otherFields, DEFAULT_REPORT_TEMPLATE.otherFields),
+    includeTodos: typeof source.includeTodos === 'boolean' ? source.includeTodos : DEFAULT_REPORT_TEMPLATE.includeTodos,
+    footer: String(source.footer ?? DEFAULT_REPORT_TEMPLATE.footer)
+  };
+}
+
+export function buildReportText(templateValue, draft = {}, { shiftLabel = '', missingTime = 'Sem acesso❌' } = {}) {
+  const template = normalizeReportTemplate(templateValue);
+  const values = draft?.values && typeof draft.values === 'object' ? draft.values : {};
+  const lines = [`*${template.reportHeading}*`, ''];
+  for (const section of template.sections) {
+    if (section.optional) {
+      if (draft?.includeSections?.[section.id] !== true) continue;
+      const hasAnyValue = section.fields.some(field => String(values[`${section.id}:${field.id}`] ?? '').trim());
+      if (!hasAnyValue) continue;
+    }
+    let heading = section.title;
+    if (section.id === 'shift' && shiftLabel) heading = `${heading} ${shiftLabel}`;
+    if (section.dateRange) {
+      const start = String(draft?.monthStart ?? '1').trim();
+      const end = String(draft?.monthEnd ?? '').trim();
+      if (start && end) heading = `${heading} ${start} a ${end}`;
+    }
+    lines.push(`*${heading}*`);
+    for (const field of section.fields) {
+      const value = String(values[`${section.id}:${field.id}`] ?? '').trim();
+      lines.push(`${field.label}: ${value || missingTime}`);
+    }
+    lines.push('');
+  }
+  if (template.otherFields.length) {
+    lines.push(`*${template.otherTitle}*`);
+    for (const field of template.otherFields) {
+      const value = String(values[field.id] ?? '').trim();
+      const prefix = value && field.prefix && !value.startsWith(field.prefix.trim()) ? field.prefix : (value ? '' : field.prefix.trimEnd());
+      lines.push(`${field.label}: ${prefix}${value}`);
+    }
+    lines.push('');
+  }
+  const includeTodos = typeof draft?.includeTodos === 'boolean' ? draft.includeTodos : template.includeTodos;
+  if (includeTodos && template.footer.trim()) lines.push(template.footer.trim());
+  return lines.join('\n').trim();
+}
+
 export function localDateISO(date = new Date()) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
