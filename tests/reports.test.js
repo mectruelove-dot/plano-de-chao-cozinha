@@ -16,10 +16,11 @@ test('configuração padrão contém as seções, campos e limites do relatório
   assert.deepEqual(template.sections.map(section => section.id), ['last-hour', 'day', 'shift', 'month']);
   assert.deepEqual(template.sections[0].fields.map(field => field.label), ['MFY', 'OEPE', 'R2P', 'Delivery']);
   assert.deepEqual(template.sections[0].fields.map(field => field.maxSeconds), [50, 120, 90, 300]);
-  assert.equal(template.version, 2);
+  assert.equal(template.version, 3);
   assert.deepEqual(template.sections.map(section => section.fields.some(field => field.id === 'ready-button')), [false, true, false, false]);
   assert.equal(template.sections[1].fields[template.sections[1].fields.length - 1].label, 'Botão pronto');
   assert.deepEqual(template.otherFields.map(field => field.label), ['Venda do Atual', 'G.P.', 'G.A.']);
+  assert.equal(template.otherTitle, 'Indicadores comerciais');
 });
 
 test('migra template antigo uma vez sem reaplicar o campo depois de uma remoção', () => {
@@ -32,7 +33,7 @@ test('migra template antigo uma vez sem reaplicar o campo depois de uma remoçã
     }))
   };
   const migrated = normalizeReportTemplate(legacy);
-  assert.equal(migrated.version, 2);
+  assert.equal(migrated.version, 3);
   assert.equal(migrated.sections.find(section => section.id === 'day').fields.some(field => field.id === 'ready-button'), true);
   const edited = normalizeReportTemplate({
     ...migrated,
@@ -41,6 +42,25 @@ test('migra template antigo uma vez sem reaplicar o campo depois de uma remoçã
       : section)
   });
   assert.equal(edited.sections.find(section => section.id === 'day').fields.some(field => field.id === 'ready-button'), false);
+});
+
+test('migra o título padrão Outras sem substituir títulos personalizados', () => {
+  const base = { ...DEFAULT_REPORT_TEMPLATE, version: 2, otherTitle: 'Outras' };
+  assert.equal(normalizeReportTemplate(base).otherTitle, 'Indicadores comerciais');
+  assert.equal(normalizeReportTemplate({ ...base, otherTitle: 'Indicadores do turno' }).otherTitle, 'Indicadores do turno');
+  assert.equal(normalizeReportTemplate({ ...DEFAULT_REPORT_TEMPLATE, otherTitle: 'Outras' }).otherTitle, 'Outras');
+});
+
+test('seção comercial pode ser omitida e mantém COPY direto sem status calculado', () => {
+  const values = { 'current-sales': '12500', gp: '17', ga: '23' };
+  const included = buildReportText(DEFAULT_REPORT_TEMPLATE, { values, includeOther: true });
+  assert.match(included, /\*Indicadores comerciais\*/);
+  assert.match(included, /Venda do Atual: R\$ 12500/);
+  assert.match(included, /G\.P\.: 17/);
+  assert.match(included, /G\.A\.: 23/);
+  assert.doesNotMatch(included, /Venda do Atual:.*[✅❌]/);
+  const excluded = buildReportText(DEFAULT_REPORT_TEMPLATE, { values, includeOther: false });
+  assert.doesNotMatch(excluded, /Indicadores comerciais|Venda do Atual|G\.P\.|G\.A\./);
 });
 
 test('tempos vazios continuam como Sem acesso e o mês vazio é omitido', () => {

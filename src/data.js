@@ -16,12 +16,12 @@ export const DEFAULT_LAUNCH_CONFIG = {
 };
 
 export const ROUTE_SEED = [
-  { id: 'k-condimentos', name: 'Tabela de validade de condimentos', location: 'Cozinha', areas: ['Cozinha'], order: 10, note: '' },
-  { id: 'k-molhos', name: 'Tabela de validade de molhos — lados 1 e 2', location: 'Cozinha', areas: ['Cozinha'], order: 20, note: 'Conferir os dois lados.' },
-  { id: 'k-carnes-brancas', name: 'Tabela de validade de carnes brancas', location: 'Cozinha', areas: ['Cozinha'], order: 30, note: '' },
-  { id: 'k-101', name: 'Tabela de validade de carnes vermelhas 10:1', location: 'Cozinha', areas: ['Cozinha'], order: 40, note: '' },
-  { id: 'k-41', name: 'Tabela de validade de carnes vermelhas 4:1', location: 'Cozinha', areas: ['Cozinha'], order: 50, note: 'Você anotou também ceboleiros e saleiros nesta tabela.' },
-  { id: 'k-tortas-table', name: 'Tabela de validade de tortas', location: 'Cozinha', areas: ['Cozinha', 'Rota de Validade'], order: 60, note: '' },
+  { id: 'k-condimentos', name: 'Quadro de Validade de condimentos', location: 'Cozinha', areas: ['Cozinha'], order: 10, note: '' },
+  { id: 'k-molhos', name: 'Quadro de Validade de molhos — lados 1 e 2', location: 'Cozinha', areas: ['Cozinha'], order: 20, note: 'Conferir os dois lados.' },
+  { id: 'k-carnes-brancas', name: 'Quadro de Validade de carnes brancas', location: 'Cozinha', areas: ['Cozinha'], order: 30, note: '' },
+  { id: 'k-101', name: 'Quadro de Validade de carnes vermelhas 10:1', location: 'Cozinha', areas: ['Cozinha'], order: 40, note: '' },
+  { id: 'k-41', name: 'Quadro de Validade de carnes vermelhas 4:1', location: 'Cozinha', areas: ['Cozinha'], order: 50, note: 'Você anotou também ceboleiros e saleiros nesta tabela.' },
+  { id: 'k-tortas-table', name: 'Quadro de Validade de tortas', location: 'Cozinha', areas: ['Cozinha', 'Rota de Validade'], order: 60, note: '' },
   { id: 'k-torta-banana', name: 'Torta de banana', location: 'Cozinha', areas: ['Cozinha', 'Rota de Validade'], order: 70, note: '' },
   { id: 'k-torta-maca', name: 'Torta de maçã', location: 'Cozinha', areas: ['Cozinha', 'Rota de Validade'], order: 80, note: '' },
   { id: 'k-mayo-verde', name: 'Maionese verde FIFO', location: 'Cozinha', areas: ['Cozinha'], order: 90, note: '' },

@@ -83,11 +83,21 @@ async function migrateBreadTasks(db) {
   }
 }
 
+async function migrateDefaultRouteLabels(db, routes) {
+  for (const seed of routes) {
+    if (!String(seed.name || '').startsWith('Quadro de Validade')) continue;
+    const oldName = seed.name.replace(/^Quadro de Validade/, 'Tabela de validade');
+    const saved = await getOne(db, 'routes', seed.id);
+    if (saved?.name === oldName) await saveOne(db, 'routes', { ...saved, name: seed.name });
+  }
+}
+
 export async function seedIfEmpty(db, routes, tasks) {
   const savedRoutes = await getAll(db, 'routes');
   const savedTasks = await getAll(db, 'tasks');
   if (savedRoutes.length === 0) for (const item of routes) await saveOne(db, 'routes', { ...item, editable: true, createdAt: new Date().toISOString() });
   if (savedTasks.length === 0) for (const item of tasks) await saveOne(db, 'tasks', { ...item, editable: true, createdAt: new Date().toISOString() });
+  await migrateDefaultRouteLabels(db, routes);
   await migrateBreadTasks(db);
   const categories = await getOne(db, 'settings', ROUTE_CATEGORIES_ID);
   if (!categories) await saveOne(db, 'settings', { id: ROUTE_CATEGORIES_ID, value: [...DEFAULT_ROUTE_CATEGORIES] });

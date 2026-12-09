@@ -93,7 +93,7 @@ const DEFAULT_REPORT_DAY_METRICS = [
 ];
 
 export const DEFAULT_REPORT_TEMPLATE = {
-  version: 2,
+  version: 3,
   displayTitle: 'Relatório Tempos',
   reportHeading: 'Acompanhamento Loja (DCR)',
   sections: [
@@ -102,7 +102,7 @@ export const DEFAULT_REPORT_TEMPLATE = {
     { id: 'shift', title: 'Tempos acumulados do plantão', optional: false, dateRange: false, fields: DEFAULT_REPORT_METRICS },
     { id: 'month', title: 'Tempos acumulados do mês', optional: true, dateRange: true, fields: DEFAULT_REPORT_METRICS }
   ],
-  otherTitle: 'Outras',
+  otherTitle: 'Indicadores comerciais',
   otherFields: [
     { id: 'current-sales', label: 'Venda do Atual', prefix: 'R$ ' },
     { id: 'gp', label: 'G.P.', prefix: '' },
@@ -160,7 +160,7 @@ export function normalizeReportTemplate(value) {
     displayTitle: String(source.displayTitle || DEFAULT_REPORT_TEMPLATE.displayTitle).trim() || DEFAULT_REPORT_TEMPLATE.displayTitle,
     reportHeading: String(source.reportHeading || DEFAULT_REPORT_TEMPLATE.reportHeading).trim() || DEFAULT_REPORT_TEMPLATE.reportHeading,
     sections,
-    otherTitle: String(source.otherTitle || DEFAULT_REPORT_TEMPLATE.otherTitle).trim() || DEFAULT_REPORT_TEMPLATE.otherTitle,
+    otherTitle: String(templateVersion < 3 && source.otherTitle === 'Outras' ? DEFAULT_REPORT_TEMPLATE.otherTitle : source.otherTitle || DEFAULT_REPORT_TEMPLATE.otherTitle).trim() || DEFAULT_REPORT_TEMPLATE.otherTitle,
     otherFields: normalizeReportFields(source.otherFields, DEFAULT_REPORT_TEMPLATE.otherFields),
     includeTodos: typeof source.includeTodos === 'boolean' ? source.includeTodos : DEFAULT_REPORT_TEMPLATE.includeTodos,
     footer: String(source.footer ?? DEFAULT_REPORT_TEMPLATE.footer)
@@ -262,7 +262,7 @@ export function buildReportText(templateValue, draft = {}, { shiftLabel = '', mi
     }
     lines.push('');
   }
-  if (template.otherFields.length) {
+  if (template.otherFields.length && draft?.includeOther !== false) {
     lines.push(`*${template.otherTitle}*`);
     for (const field of template.otherFields) {
       const value = String(values[field.id] ?? '').trim();

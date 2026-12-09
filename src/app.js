@@ -95,6 +95,7 @@ function createReportDraft() {
   return {
     values: {},
     includeSections: { 'last-hour': true, day: true, shift: true, month: false },
+    includeOther: true,
     monthStart: '1',
     monthEnd: today.getDate() > 1 ? String(today.getDate() - 1) : ''
   };
@@ -107,7 +108,8 @@ function normalizeReportDraft(value) {
     ...blank,
     ...source,
     values: source.values && typeof source.values === 'object' && !Array.isArray(source.values) ? { ...source.values } : {},
-    includeSections: source.includeSections && typeof source.includeSections === 'object' && !Array.isArray(source.includeSections) ? { ...blank.includeSections, ...source.includeSections } : { ...blank.includeSections }
+    includeSections: source.includeSections && typeof source.includeSections === 'object' && !Array.isArray(source.includeSections) ? { ...blank.includeSections, ...source.includeSections } : { ...blank.includeSections },
+    includeOther: typeof source.includeOther === 'boolean' ? source.includeOther : true
   };
 }
 
@@ -181,8 +183,14 @@ function pageHeading(title) {
   return `<h1 class="page-title">${esc(title)}</h1>`;
 }
 
-function quickLinksMarkup() {
-  return `<section class="card shortcut-card"><h2>Acesso rápido</h2><div class="shortcut-list"><button type="button" class="secondary" data-view="kitchen">Operação</button><button type="button" class="secondary" data-view="routes">Rotas</button><button type="button" class="secondary" data-view="launches">Lançamentos</button><button type="button" class="secondary" data-view="tasks">Tarefas</button><button type="button" class="secondary" data-view="reports">Relatórios</button><button type="button" class="quiet" data-view="history">Histórico</button></div></section>`;
+function quickLinksMarkup(summary = {}) {
+  return `<section class="card shortcut-card"><h2>Acesso rápido</h2><div class="shortcut-list">
+    <button type="button" class="summary-link" data-view="routes"><span>Validades</span><strong>${summary.routeDone || 0}/${summary.routeTotal || 0}</strong></button>
+    <button type="button" class="summary-link" data-view="tasks"><span>Tarefas</span><strong>${summary.taskDone || 0}/${summary.taskTotal || 0}</strong></button>
+    <button type="button" class="summary-link" data-view="launches"><span>Lançamentos</span><strong>${summary.launchCount || 0} no plantão</strong></button>
+    <button type="button" class="summary-link" data-view="reports"><span>Relatórios</span><strong>›</strong></button>
+    <button type="button" class="summary-link" data-view="history"><span>Histórico</span><strong>›</strong></button>
+  </div></section>`;
 }
 
 function closeTopMenu() {
@@ -308,7 +316,7 @@ function bindProjectionForm() {
 function render() {
   document.querySelectorAll('.nav-button').forEach(button => button.classList.toggle('active', button.dataset.view === currentView));
   if (currentView === 'shift') renderShift();
-  else if (currentView === 'kitchen') renderOperation();
+  else if (currentView === 'kitchen') { currentView = 'shift'; renderShift(); }
   else if (currentView === 'launches') renderLaunches();
   else if (currentView === 'routes') renderRoutes();
   else if (currentView === 'tasks') renderTasks();
@@ -339,16 +347,10 @@ function reportValueFieldMarkup(field, scope = 'other') {
   const secondsMetric = Number.isFinite(field.maxSeconds);
   const percentageMetric = field.metricType === 'percentage' && Number.isFinite(field.minPercent);
   const numericMetric = secondsMetric || percentageMetric;
-  const helper = percentageMetric
-    ? `Porcentagem: abaixo de ${field.minPercent}% ❌; ${field.minPercent}% ou mais ✅.`
-    : field.timeFormat === 'duration'
-    ? 'Segundos, m:ss ou XmYs (ex.: 4:18): até 5:00 ✅; acima de 5:00 ❌.'
-    : secondsMetric ? `Segundos: até ${field.maxSeconds} ✅; acima de ${field.maxSeconds} ❌.` : '';
   const placeholder = percentageMetric ? 'Ex.: 100%' : secondsMetric ? (field.timeFormat === 'duration' ? 'Ex.: 4:18' : `Ex.: ${field.maxSeconds}`) : '';
   const result = numericMetric ? `<small class="muted-note report-metric-result" data-report-result="${esc(key)}">Resultado: ${esc(reportMetricStatusText(classifyReportMetric(field, value)))}</small>` : '';
-  return `<label class="field report-value-field"><span>${esc(field.label + suffix)}</span><input type="text" data-report-value="${esc(key)}" value="${esc(value)}" ${placeholder ? `placeholder="${placeholder}"` : ''} autocomplete="off"></label>${numericMetric ? `<small class="muted-note">${esc(helper)}</small>${result}` : ''}`;
+  return `<label class="field report-value-field"><span>${esc(field.label + suffix)}</span><input type="text" data-report-value="${esc(key)}" value="${esc(value)}" ${placeholder ? `placeholder="${placeholder}"` : ''} autocomplete="off"></label>${result}`;
 }
-
 function reportSectionFormMarkup(section) {
   const configured = reportDraft.includeSections?.[section.id];
   const included = typeof configured === 'boolean' ? configured : !section.optional;
@@ -360,11 +362,11 @@ function reportSectionFormMarkup(section) {
 function reportFormMarkup() {
   const sections = reportTemplate.sections.map(reportSectionFormMarkup).join('');
   const otherFields = reportTemplate.otherFields.map(field => reportValueFieldMarkup(field, 'other')).join('');
+  const otherIncluded = reportDraft.includeOther !== false;
   const text = buildReportText(reportTemplate, reportDraft, { shiftLabel: activeShift ? shiftTypeLabel(activeShift.type) : '' });
   const todos = reportTemplate.footer.trim() ? `<label class="report-include-toggle"><input type="checkbox" data-report-todos ${(reportDraft.includeTodos ?? reportTemplate.includeTodos) ? 'checked' : ''}><span>Incluir ${esc(reportTemplate.footer)}</span></label>` : '';
-  return `<section class="card report-compose-card"><div class="row"><h2>Novo relatório</h2><button type="button" class="quiet small-button" data-report-back>Voltar</button></div><p>Tempos e porcentagens vazios aparecem como “Sem acesso❌”. A seção do mês só aparece se ao menos um tempo for preenchido.</p></section>${sections}<section class="card report-section"><h2>${esc(reportTemplate.otherTitle)}</h2><div class="report-fields">${otherFields || '<p class="muted-note">Nenhum campo configurado.</p>'}</div>${todos}</section><section class="card report-preview-card"><h2>Prévia para copiar</h2><pre id="reportPreview" class="report-preview" aria-live="off">${esc(text)}</pre><button type="button" class="primary wide-button" id="copyReport">Copiar relatório</button></section>`;
+  return `<section class="card report-compose-card"><div class="row"><h2>Novo relatório</h2><button type="button" class="quiet small-button" data-report-back>Voltar</button></div></section>${sections}<section class="card report-section"><h2>${esc(reportTemplate.otherTitle)}</h2><label class="report-include-toggle"><input type="checkbox" data-report-other-toggle ${otherIncluded ? 'checked' : ''}><span>Incluir esta seção no relatório</span></label>${otherIncluded ? `<div class="report-fields">${otherFields || '<p class="muted-note">Nenhum campo configurado.</p>'}</div>${todos}` : '<p class="muted-note">Esta seção não aparecerá no COPY.</p>'}</section><section class="card report-preview-card"><h2>Prévia para copiar</h2><pre id="reportPreview" class="report-preview" aria-live="off">${esc(text)}</pre><button type="button" class="primary wide-button" id="copyReport">Copiar relatório</button></section>`;
 }
-
 function reportTemplateFieldRowMarkup(field, scope, index, count) {
   const prefix = scope === 'other' ? `<label class="field report-prefix-field"><span>Prefixo</span><input type="text" data-report-template-prefix="${esc(field.id)}" value="${esc(field.prefix || '')}"></label>` : '';
   return `<div class="report-template-field-row"><label class="field"><span>Nome do campo</span><input type="text" data-report-template-scope="${esc(scope)}" data-report-template-field="${esc(field.id)}" value="${esc(field.label)}"></label>${prefix}<div class="report-template-field-actions"><button type="button" class="icon-button" data-report-move-field="${esc(field.id)}" data-report-scope="${esc(scope)}" data-delta="-1" aria-label="Mover ${esc(field.label)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-report-move-field="${esc(field.id)}" data-report-scope="${esc(scope)}" data-delta="1" aria-label="Mover ${esc(field.label)} para baixo" ${index === count - 1 ? 'disabled' : ''}>↓</button><button type="button" class="danger small-button" data-report-remove-field="${esc(field.id)}" data-report-scope="${esc(scope)}">Remover</button></div></div>`;
@@ -483,6 +485,8 @@ function collectReportDraftFromForm() {
   const end = document.querySelector('[data-report-month="end"]');
   if (start) next.monthStart = start.value;
   if (end) next.monthEnd = end.value;
+  const other = document.querySelector('[data-report-other-toggle]');
+  if (other) next.includeOther = other.checked;
   const todos = document.querySelector('[data-report-todos]');
   if (todos) next.includeTodos = todos.checked;
   reportDraft = next;
@@ -566,6 +570,7 @@ async function renderReports() {
     document.querySelector('[data-report-back]')?.addEventListener('click', () => { reportMode = 'home'; renderReports(); });
     document.querySelectorAll('[data-report-value],[data-report-month]').forEach(input => input.addEventListener('input', updateReportPreview));
     document.querySelectorAll('[data-report-section-toggle]').forEach(input => input.addEventListener('change', () => { collectReportDraftFromForm(); renderReports(); scheduleReportDraftSave(); }));
+    document.querySelector('[data-report-other-toggle]')?.addEventListener('change', () => { collectReportDraftFromForm(); renderReports(); scheduleReportDraftSave(); });
     document.querySelector('[data-report-todos]')?.addEventListener('change', updateReportPreview);
     document.querySelector('#copyReport')?.addEventListener('click', copyReportToClipboard);
     return;
@@ -577,13 +582,20 @@ async function renderReports() {
   document.querySelector('[data-report-resume]')?.addEventListener('click', () => { reportMode = 'compose'; renderReports(); });
 }
 
-function renderShift() {
+async function renderShift() {
   if (!activeShift) {
     main.innerHTML = shiftFormMarkup();
     document.querySelector('#newShiftForm').addEventListener('submit', createShiftFromForm);
     return;
   }
-  main.innerHTML = `<section class="card shift-card"><div><strong>${esc(activeShift.title)}</strong><span>${shiftTypeLabel(activeShift.type)}</span></div><div class="action-row"><button type="button" class="secondary small-button" data-action="new-shift">Novo plantão</button><button type="button" class="quiet small-button" data-action="finish-shift">Encerrar</button></div></section>${projectionFormMarkup(activeShift.projection)}${quickLinksMarkup()}`;
+  const routes = (await getAll(db, 'routes')).map(normalizeRouteItem);
+  const kitchenRoutes = filterRouteItems(routes, 'Cozinha');
+  const currentRun = getRunForArea('Cozinha');
+  const routeDone = kitchenRoutes.filter(item => currentRun?.checks?.[item.id]?.checked).length;
+  const tasks = (await getAll(db, 'tasks')).filter(task => task.active !== false);
+  const taskDone = tasks.filter(task => Number(activeShift.taskProgress?.[task.id]?.count) > 0).length;
+  const launchCount = (activeShift.launches || []).length + (activeShift.waste || []).length + (activeShift.breaks || []).length;
+  main.innerHTML = `<section class="card shift-card"><div><strong>${esc(activeShift.title)}</strong><span>${shiftTypeLabel(activeShift.type)}</span></div><div class="action-row"><button type="button" class="secondary small-button" data-action="new-shift">Novo plantão</button><button type="button" class="quiet small-button" data-action="finish-shift">Encerrar</button></div></section>${projectionFormMarkup(activeShift.projection)}${quickLinksMarkup({ routeDone, routeTotal: kitchenRoutes.length, taskDone, taskTotal: tasks.length, launchCount })}`;
   bindProjectionForm();
   bindShiftActions();
   bindViewButtons();
@@ -617,13 +629,16 @@ async function createShiftFromForm(event) {
   render();
 }
 
-function launchRowMarkup(category, index) {
-  const id = `launch-product-${index + 1}`;
+function launchQuickPresetsMarkup(category) {
   const presets = launchConfig.presets[category.id] || [];
-  const options = presets.map(item => `<option value="${esc(item)}">${esc(item)}</option>`).join('');
-  return `<div class="launch-row" data-launch-row><div class="field launch-product-field"><label for="${id}">Produto ${index + 1}</label><select data-launch-preset aria-label="Escolher opção pré-salva"><option value="">Escolher pré-salvo (opcional)</option>${options}</select><input id="${id}" name="product" data-launch-name placeholder="Digite o produto"></div><div class="qty-stepper"><button type="button" class="icon-button" data-qty-step="-1" aria-label="Diminuir quantidade do produto ${index + 1}">−</button><label><span>Qtd.</span><input name="quantity" type="number" min="0" step="any" inputmode="decimal" value="0" aria-label="Quantidade do produto ${index + 1}"></label><button type="button" class="icon-button" data-qty-step="1" aria-label="Aumentar quantidade do produto ${index + 1}">+</button></div></div>`;
+  if (!presets.length) return '';
+  return `<div class="launch-quick-presets"><span>Opções pré-salvas</span><div class="launch-quick-list">${presets.map(item => `<button type="button" class="launch-preset-chip" data-launch-quick-preset="${esc(item)}">${esc(item)}</button>`).join('')}</div></div>`;
 }
 
+function launchRowMarkup(category, index) {
+  const id = `launch-product-${index + 1}`;
+  return `<div class="launch-row" data-launch-row><div class="field launch-product-field"><label for="${id}">Produto ${index + 1}</label><input id="${id}" name="product" data-launch-name placeholder="Digite o produto" autocomplete="off"></div><div class="qty-stepper"><button type="button" class="icon-button" data-qty-step="-1" aria-label="Diminuir quantidade do produto ${index + 1}">−</button><label><span>Qtd.</span><input name="quantity" type="number" min="0" step="any" inputmode="decimal" value="0" aria-label="Quantidade do produto ${index + 1}"></label><button type="button" class="icon-button" data-qty-step="1" aria-label="Aumentar quantidade do produto ${index + 1}">+</button></div></div>`;
+}
 function launchBatchMarkup(batch, legacyKey = '') {
   const posted = batch.dashboardLaunched === true || Boolean(legacyKey && activeShift.legacyLaunchStatus?.[legacyKey]);
   const check = legacyKey
@@ -655,10 +670,10 @@ function launchTabsMarkup() {
 function launchManagerMarkup(category) {
   const categoryRows = launchConfig.categories.map((item, index) => `<div class="launch-manager-row"><span>${esc(item.name)}${item.active ? '' : ' · arquivado'}</span><div class="launch-manager-actions"><button type="button" class="icon-button" data-launch-move="${esc(item.id)}" data-delta="-1" aria-label="Mover ${esc(item.name)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-launch-move="${esc(item.id)}" data-delta="1" aria-label="Mover ${esc(item.name)} para baixo" ${index === launchConfig.categories.length - 1 ? 'disabled' : ''}>↓</button><button type="button" class="icon-button" data-launch-rename="${esc(item.id)}" aria-label="Renomear ${esc(item.name)}">✎</button><button type="button" class="icon-button" data-launch-toggle="${esc(item.id)}">${item.active ? '−' : '+'}</button></div></div>`).join('');
   const presets = launchConfig.presets[category?.id] || [];
-  const presetRows = presets.map((item, index) => `<div class="row"><span>${esc(item)}</span><span class="launch-manager-actions"><button type="button" class="icon-button" data-preset-move="${index}" data-delta="-1" aria-label="Mover ${esc(item)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-preset-move="${index}" data-delta="1" aria-label="Mover ${esc(item)} para baixo" ${index === presets.length - 1 ? 'disabled' : ''}>↓</button><button type="button" class="icon-button" data-preset-rename="${index}" aria-label="Renomear ${esc(item)}">✎</button><button type="button" class="icon-button remove-category" data-preset-remove="${index}" aria-label="Remover ${esc(item)}">×</button></span></div>`).join('');
-  return `<details class="card category-manager"><summary>Gerenciar lançamentos e opções pré-salvas</summary><form id="launchCategoryForm" class="category-add"><input name="category" aria-label="Nova categoria de lançamento" placeholder="Nova categoria" required><button class="secondary small-button" type="submit">Adicionar</button></form><div class="launch-manager-list">${categoryRows}</div>${category ? `<h3 class="launch-preset-heading">Opções de ${esc(category.name)}</h3><form id="launchPresetForm" class="stack launch-preset-form"><div class="batch-name-list" data-launch-preset-list>${Array.from({ length: 3 }, (_, index) => launchPresetNameRow(index)).join('')}</div><button class="secondary small-button" type="submit">Adicionar opções</button></form><div class="launch-presets">${presetRows || '<div class="meta">Nenhuma opção pré-salva neste tipo.</div>'}</div>` : ''}</details>`;
+  const presetRows = presets.map((item, index) => `<div class="row preset-manager-row"><label class="preset-select"><input type="checkbox" data-preset-selected="${index}" aria-label="Selecionar ${esc(item)} para remoção"><span>${esc(item)}</span></label><span class="launch-manager-actions"><button type="button" class="icon-button" data-preset-move="${index}" data-delta="-1" aria-label="Mover ${esc(item)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-preset-move="${index}" data-delta="1" aria-label="Mover ${esc(item)} para baixo" ${index === presets.length - 1 ? 'disabled' : ''}>↓</button><button type="button" class="icon-button" data-preset-rename="${index}" aria-label="Renomear ${esc(item)}">✎</button></span></div>`).join('');
+  const removeSelected = presets.length ? '<button type="button" class="danger small-button" data-preset-remove-selected>Remover selecionadas</button>' : '';
+  return `<details class="card category-manager"><summary>Gerenciar lançamentos e opções pré-salvas</summary><form id="launchCategoryForm" class="category-add"><input name="category" aria-label="Nova categoria de lançamento" placeholder="Nova categoria" required><button class="secondary small-button" type="submit">Adicionar</button></form><div class="launch-manager-list">${categoryRows}</div>${category ? `<h3 class="launch-preset-heading">Opções de ${esc(category.name)}</h3><form id="launchPresetForm" class="stack launch-preset-form"><div class="batch-name-list" data-launch-preset-list>${Array.from({ length: 3 }, (_, index) => launchPresetNameRow(index)).join('')}</div><button class="secondary small-button" type="submit">Adicionar opções</button></form><div class="launch-presets">${presetRows || '<div class="meta">Nenhuma opção pré-salva neste tipo.</div>'}</div>${removeSelected}` : ''}</details>`;
 }
-
 function bindDynamicNameRows(container, makeRow) {
   if (!container) return;
   container.addEventListener('input', event => {
@@ -677,17 +692,20 @@ function bindLaunchForm(category) {
     const lastName = lastRow?.querySelector('[data-launch-name]');
     if (event.target === lastName && lastName.value.trim()) rows.insertAdjacentHTML('beforeend', launchRowMarkup(category, rows.querySelectorAll('[data-launch-row]').length));
   });
-  rows.addEventListener('change', event => {
-    if (!event.target.matches('[data-launch-preset]')) return;
-    const select = event.target;
-    const input = select.closest('[data-launch-row]')?.querySelector('[data-launch-name]');
-    if (input && select.value) {
-      input.value = select.value;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      select.value = '';
-    }
-  });
   form.addEventListener('click', event => {
+    const preset = event.target.closest('[data-launch-quick-preset]');
+    if (preset) {
+      let target = [...rows.querySelectorAll('[data-launch-row]')].find(row => !row.querySelector('[data-launch-name]').value.trim());
+      if (!target) {
+        rows.insertAdjacentHTML('beforeend', launchRowMarkup(category, rows.querySelectorAll('[data-launch-row]').length));
+        target = rows.querySelector('[data-launch-row]:last-child');
+      }
+      const input = target.querySelector('[data-launch-name]');
+      input.value = preset.dataset.launchQuickPreset;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+      return;
+    }
     const button = event.target.closest('[data-qty-step]');
     if (!button) return;
     const input = button.parentElement.querySelector('input[name="quantity"]');
@@ -708,7 +726,6 @@ function bindLaunchForm(category) {
     renderLaunches();
   });
 }
-
 async function addLaunchCategory(event) {
   event.preventDefault();
   const name = String(new FormData(event.currentTarget).get('category') || '').trim();
@@ -779,9 +796,6 @@ async function editLaunchPreset(index, action, delta = 0) {
     const name = String(prompt('Novo nome da opção:', presets[index]) || '').trim();
     if (!name) return;
     presets[index] = name;
-  } else if (action === 'remove') {
-    if (!confirm(`Remover a opção pré-salva “${presets[index]}”?`)) return;
-    presets.splice(index, 1);
   } else {
     const target = index + delta;
     if (target < 0 || target >= presets.length) return;
@@ -790,7 +804,6 @@ async function editLaunchPreset(index, action, delta = 0) {
   await saveLaunchConfig({ ...launchConfig, presets: { ...launchConfig.presets, [category.id]: presets } });
   renderLaunches();
 }
-
 function bindLaunchManager() {
   document.querySelector('#launchCategoryForm')?.addEventListener('submit', addLaunchCategory);
   bindDynamicNameRows(document.querySelector('[data-launch-preset-list]'), launchPresetNameRow);
@@ -799,10 +812,19 @@ function bindLaunchManager() {
   document.querySelectorAll('[data-launch-toggle]').forEach(button => button.addEventListener('click', () => toggleLaunchCategory(button.dataset.launchToggle)));
   document.querySelectorAll('[data-launch-move]').forEach(button => button.addEventListener('click', () => moveLaunchCategory(button.dataset.launchMove, Number(button.dataset.delta))));
   document.querySelectorAll('[data-preset-rename]').forEach(button => button.addEventListener('click', () => editLaunchPreset(Number(button.dataset.presetRename), 'rename')));
-  document.querySelectorAll('[data-preset-remove]').forEach(button => button.addEventListener('click', () => editLaunchPreset(Number(button.dataset.presetRemove), 'remove')));
   document.querySelectorAll('[data-preset-move]').forEach(button => button.addEventListener('click', () => editLaunchPreset(Number(button.dataset.presetMove), 'move', Number(button.dataset.delta))));
+  document.querySelector('[data-preset-remove-selected]')?.addEventListener('click', async () => {
+    const selected = new Set([...document.querySelectorAll('[data-preset-selected]:checked')].map(input => Number(input.dataset.presetSelected)));
+    if (!selected.size) { showToast('Selecione uma ou mais opções para remover.'); return; }
+    const category = launchCategory();
+    if (!category) return;
+    const presets = (launchConfig.presets[category.id] || []).filter((_, index) => !selected.has(index));
+    await saveLaunchConfig({ ...launchConfig, presets: { ...launchConfig.presets, [category.id]: presets } });
+    showToast(selected.size === 1 ? 'Opção removida.' : `${selected.size} opções removidas.`);
+    await renderLaunches();
+    document.querySelector('.category-manager')?.setAttribute('open', '');
+  });
 }
-
 async function renderLaunches() {
   if (!activeShift) {
     main.innerHTML = `${pageHeading('Lançamentos')}${noShiftCard()}`;
@@ -815,7 +837,7 @@ async function renderLaunches() {
   const tabs = launchTabsMarkup();
   const launchPhotoCount = wastePhotoQueue.get(activeShift.id)?.length || 0;
   const captionEditor = category?.supportsPhotos && launchPhotoCount ? photoCaptionMarkup(`launch:${category.id}`, 'Desperdício✅') : '';
-  const form = category?.active ? `<section class="card launch-card"><h2>${esc(category.name)}</h2><form id="launchForm" class="launch-form"><div class="launch-rows" data-launch-rows>${Array.from({ length: 3 }, (_, index) => launchRowMarkup(category, index)).join('')}</div><button class="primary wide-button" type="submit">Lançar</button></form>${category.supportsPhotos ? `<div class="waste-photo-tools"><label class="secondary small-button photo-picker">Tirar foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-waste-photo></label><button type="button" id="shareWastePhotos" class="secondary small-button" ${wastePhotoQueue.get(activeShift.id)?.length ? '' : 'disabled'}>Enviar foto${wastePhotoQueue.get(activeShift.id)?.length ? ` (${wastePhotoQueue.get(activeShift.id).length})` : ''}</button></div>${queuedPhotosMarkup(wastePhotoQueue, activeShift.id, 'waste')}` : ''}${launchHistoryMarkup(category)}</section>` : '<section class="card notice">Ative ou crie uma categoria para fazer lançamentos.</section>';
+  const form = category?.active ? `<section class="card launch-card"><h2>${esc(category.name)}</h2><form id="launchForm" class="launch-form">${launchQuickPresetsMarkup(category)}<div class="launch-rows" data-launch-rows>${Array.from({ length: 3 }, (_, index) => launchRowMarkup(category, index)).join('')}</div><button class="primary wide-button" type="submit">Lançar</button></form>${category.supportsPhotos ? `<div class="waste-photo-tools"><label class="secondary small-button photo-picker">Tirar foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-waste-photo></label><button type="button" id="shareWastePhotos" class="secondary small-button" ${wastePhotoQueue.get(activeShift.id)?.length ? '' : 'disabled'}>Enviar foto${wastePhotoQueue.get(activeShift.id)?.length ? ` (${wastePhotoQueue.get(activeShift.id).length})` : ''}</button></div>${queuedPhotosMarkup(wastePhotoQueue, activeShift.id, 'waste')}` : ''}${launchHistoryMarkup(category)}</section>` : '<section class="card notice">Ative ou crie uma categoria para fazer lançamentos.</section>';
   main.innerHTML = `${pageHeading('Lançamentos')}${tabs}${form}${captionEditor}${category?.kind === 'waste' ? legacyWasteHistoryMarkup() : ''}${launchManagerMarkup(category)}${activeCategories.length ? '' : '<div class="empty">Não há tipos ativos. Reative um tipo no gerenciador.</div>'}`;
   bindViewButtons();
   if (category?.active) bindLaunchForm(category);
@@ -856,27 +878,6 @@ async function shareWastePhotos(shiftId) {
   else showToast('Não foi possível compartilhar em lote. Use ↓ para baixar fotos individualmente; a lista foi mantida.');
 }
 
-async function renderOperation() {
-  if (!activeShift) {
-    main.innerHTML = `${pageHeading('Operação')}<section class="card empty-card"><button class="primary" data-view="shift">Começar plantão</button></section>`;
-    bindViewButtons();
-    return;
-  }
-  const routes = (await getAll(db, 'routes')).map(normalizeRouteItem);
-  const tasks = await getAll(db, 'tasks');
-  const kitchenRoutes = filterRouteItems(routes, 'Cozinha');
-  const runs = (activeShift.routeRuns || []).filter(run => run.area === 'Cozinha').sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
-  const currentRun = runs[runs.length - 1];
-  const routeDone = kitchenRoutes.filter(item => currentRun?.checks?.[item.id]?.checked).length;
-  const visibleTasks = tasks.filter(task => task.active !== false);
-  const taskDone = visibleTasks.filter(task => Number(activeShift.taskProgress?.[task.id]?.count) > 0).length;
-  const projection = activeShift.projection || {};
-  main.innerHTML = `${pageHeading('Operação')}${projectionFormMarkup(projection)}
-    <div class="summary-grid"><button class="summary-card" data-view="routes"><span>Validades</span><strong>${routeDone}/${kitchenRoutes.length}</strong></button><button class="summary-card" data-view="tasks"><span>Tarefas</span><strong>${taskDone}/${visibleTasks.length}</strong></button><button class="summary-card" data-view="launches"><span>Lançamentos</span><strong>›</strong></button></div>
-    ${quickLinksMarkup()}`;
-  bindProjectionForm();
-  bindViewButtons();
-}
 
 function noShiftCard() {
   return `<section class="card empty-card"><button class="primary" data-view="shift">Começar plantão</button></section>`;
@@ -983,7 +984,7 @@ async function shareRoutePhotos(area) {
 
 async function renderRoutes() {
   if (!activeShift) {
-    main.innerHTML = `${pageHeading('Rota de Validade')}${noShiftCard()}`;
+    main.innerHTML = `${pageHeading('Quadro de Validade')}${noShiftCard()}`;
     bindViewButtons();
     return;
   }
@@ -1002,14 +1003,24 @@ async function renderRoutes() {
   const pendingCount = routeFilter === ALL_AREAS ? 0 : visible.reduce((sum, item) => sum + (routePhotoQueue.get(item.id)?.length || 0), 0);
   const shareButton = routeFilter === ALL_AREAS ? '' : `<button type="button" id="shareRoutePhotos" class="secondary share-button" ${pendingCount ? '' : 'disabled'}>Compartilhar fotos${pendingCount ? ` (${pendingCount})` : ''}</button>`;
   const captionEditor = routeFilter !== ALL_AREAS && pendingCount ? photoCaptionMarkup(`route:${routeFilter}`, routeShareText(routeFilter)) : '';
-  const itemCards = visible.map((item, index) => {
-    const checked = currentRun?.checks?.[item.id]?.checked === true;
-    const details = [item.areas.join(' · '), item.locationDetail].filter(Boolean).join(' · ');
-    return `<article class="route-card ${checked ? 'completed' : ''}"><div class="route-item-top"><label class="route-toggle"><input type="checkbox" data-route-check="${esc(item.id)}" ${checked ? 'checked' : ''} ${routeFilter === ALL_AREAS ? 'disabled' : ''}><span class="checkmark" aria-hidden="true"></span></label><div class="route-title"><strong>${esc(item.name)}</strong>${details ? `<small>${esc(details)}</small>` : ''}</div></div>
-      ${queuedPhotosMarkup(routePhotoQueue, item.id, 'route')}
-      <div class="route-actions"><button type="button" class="quiet small-button" data-route-edit="${esc(item.id)}">Editar</button><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-route-photo="${esc(item.id)}"></label><button type="button" class="icon-button" data-route-up="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-route-down="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para baixo" ${index === visible.length - 1 ? 'disabled' : ''}>↓</button></div></article>`;
+  const routeGroups = new Map();
+  for (const item of visible) {
+    const groupArea = routeFilter === ALL_AREAS ? (item.areas[0] || 'Sem área') : routeFilter;
+    if (!routeGroups.has(groupArea)) routeGroups.set(groupArea, []);
+    routeGroups.get(groupArea).push(item);
+  }
+  const itemCards = [...routeGroups.entries()].map(([area, items]) => {
+    const cards = items.map(item => {
+      const index = visible.findIndex(route => route.id === item.id);
+      const checked = currentRun?.checks?.[item.id]?.checked === true;
+      const details = item.locationDetail || '';
+      return `<article class="route-card ${checked ? 'completed' : ''}"><div class="route-item-top"><label class="route-toggle"><input type="checkbox" data-route-check="${esc(item.id)}" ${checked ? 'checked' : ''} ${routeFilter === ALL_AREAS ? 'disabled' : ''}><span class="checkmark" aria-hidden="true"></span></label><div class="route-title"><strong>${esc(item.name)}</strong>${details ? `<small>${esc(details)}</small>` : ''}</div></div>
+        ${queuedPhotosMarkup(routePhotoQueue, item.id, 'route')}
+        <div class="route-actions"><button type="button" class="quiet small-button" data-route-edit="${esc(item.id)}">Editar</button><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-route-photo="${esc(item.id)}"></label><button type="button" class="icon-button" data-route-up="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-route-down="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para baixo" ${index === visible.length - 1 ? 'disabled' : ''}>↓</button></div></article>`;
+    }).join('');
+    return `<section class="route-area-group"><h2>${esc(area)}</h2><div class="route-area-items">${cards}</div></section>`;
   }).join('');
-  main.innerHTML = `${pageHeading('Rota de Validade')}${filters}${runControls}<div class="route-share-row">${shareButton}</div>${captionEditor}${categoryManagerMarkup()}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><details id="routeEditor" class="card editor-card"><summary>Adicionar itens</summary>${routeFormMarkup()}</details>`;
+  main.innerHTML = `${pageHeading('Quadro de Validade')}${filters}${runControls}<div class="route-share-row">${shareButton}</div>${captionEditor}${categoryManagerMarkup()}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><details id="routeEditor" class="card editor-card"><summary>Adicionar itens</summary>${routeFormMarkup()}</details>`;
   bindDynamicNameRows(document.querySelector('[data-route-name-list]'), routeBatchNameRow);
   bindViewButtons();
   bindPhotoCaptionEditors();
@@ -1161,16 +1172,21 @@ async function renderTasks() {
   const allTasks = (await getAll(db, 'tasks')).filter(task => task.active !== false).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.title).localeCompare(String(b.title), 'pt-BR'));
   const tasks = allTasks.filter(task => taskFilter === 'all' || normalizeTaskCategory(task) === taskFilter);
   const progress = activeShift.taskProgress || {};
-  const cards = tasks.map(task => {
-    const done = Number(progress[task.id]?.count) > 0;
-    return `<article class="task-card ${done ? 'completed' : ''}" data-task-card="${esc(task.id)}"><div class="task-card-header"><label class="task-check-row"><input class="task-checkbox" type="checkbox" data-task-check="${esc(task.id)}" ${done ? 'checked' : ''}><span class="checkmark" aria-hidden="true"></span><strong>${esc(task.title)}</strong></label><button type="button" class="task-drag-handle" data-task-drag aria-label="Arrastar ${esc(task.title)} para ordenar">↕</button></div>
-      <span class="tag">${esc(normalizeTaskCategory(task))}</span>${task.note ? `<p class="task-note">${esc(task.note)}</p>${isCopyableTaskNote(task) ? `<div class="task-note-actions"><button type="button" class="secondary small-button copy-note-button" data-task-copy="${esc(task.id)}">Copiar observação</button></div>` : ''}` : ''}${queuedPhotosMarkup(taskPhotoQueue, task.id, 'task')}${taskPhotoQueue.get(task.id)?.length ? photoCaptionMarkup(`task:${task.id}`, `Tarefa ${task.title}✅`) : ''}
-      <div class="task-actions"><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-task-photo="${esc(task.id)}"></label>${taskPhotoShareButton(task.id)}<button type="button" class="quiet small-button" data-task-edit="${esc(task.id)}">Editar</button><button type="button" class="danger small-button" data-task-delete="${esc(task.id)}">Remover</button></div></article>`;
+  const categories = taskFilter === 'all' ? TASK_CATEGORIES.filter(category => tasks.some(task => normalizeTaskCategory(task) === category)) : [taskFilter];
+  const groups = categories.map(category => {
+    const categoryTasks = tasks.filter(task => normalizeTaskCategory(task) === category);
+    const cards = categoryTasks.map(task => {
+      const done = Number(progress[task.id]?.count) > 0;
+      return `<article class="task-card ${done ? 'completed' : ''}" data-task-card="${esc(task.id)}"><div class="task-card-header"><label class="task-check-row"><input class="task-checkbox" type="checkbox" data-task-check="${esc(task.id)}" ${done ? 'checked' : ''}><span class="checkmark" aria-hidden="true"></span><strong>${esc(task.title)}</strong></label><button type="button" class="task-drag-handle" data-task-drag aria-label="Arrastar ${esc(task.title)} para ordenar">↕</button></div>
+        ${task.note ? `<p class="task-note">${esc(task.note)}</p>${isCopyableTaskNote(task) ? `<div class="task-note-actions"><button type="button" class="secondary small-button copy-note-button" data-task-copy="${esc(task.id)}">Copiar observação</button></div>` : ''}` : ''}${queuedPhotosMarkup(taskPhotoQueue, task.id, 'task')}${taskPhotoQueue.get(task.id)?.length ? photoCaptionMarkup(`task:${task.id}`, `Tarefa ${task.title}✅`) : ''}
+        <div class="task-actions"><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-task-photo="${esc(task.id)}"></label>${taskPhotoShareButton(task.id)}<button type="button" class="quiet small-button" data-task-edit="${esc(task.id)}">Editar</button><button type="button" class="danger small-button" data-task-delete="${esc(task.id)}">Remover</button></div></article>`;
+    }).join('');
+    return `<section class="task-category-group"><h2>${esc(category)}</h2><div class="task-category-list" data-task-category-list data-task-group="${esc(category)}">${cards}</div></section>`;
   }).join('');
   const filters = `<div class="task-filter" aria-label="Filtrar tarefas">${['all', ...TASK_CATEGORIES].map(category => `<button type="button" data-task-filter="${esc(category)}" class="${taskFilter === category ? 'selected' : ''}" aria-pressed="${taskFilter === category}">${category === 'all' ? 'Todas' : esc(category)}</button>`).join('')}</div>`;
-  main.innerHTML = `${pageHeading('Tarefas')}${filters}<p class="drag-hint">Segure a alça ↕ e arraste para reordenar as tarefas.</p><div class="task-list">${cards || '<div class="empty">Nenhuma tarefa nesta categoria.</div>'}</div><details id="taskEditor" class="card editor-card"><summary>Adicionar tarefa</summary>${taskFormMarkup()}</details>`;
+  main.innerHTML = `${pageHeading('Tarefas')}${filters}<p class="drag-hint">Segure a alça ↕ e arraste para reordenar dentro da categoria.</p><div class="task-list">${groups || '<div class="empty">Nenhuma tarefa nesta categoria.</div>'}</div><details id="taskEditor" class="card editor-card"><summary>Adicionar tarefa</summary>${taskFormMarkup()}</details>`;
   bindDynamicNameRows(document.querySelector('[data-mission-name-list]'), missionBatchRowMarkup);
-  bindTaskReordering(document.querySelector('.task-list'));
+  document.querySelectorAll('[data-task-category-list]').forEach(list => bindTaskReordering(list));
   document.querySelector('#taskForm').addEventListener('submit', addTask);
   document.querySelectorAll('[data-task-filter]').forEach(button => button.addEventListener('click', () => { taskFilter = button.dataset.taskFilter; renderTasks(); }));
   document.querySelectorAll('[data-task-check]').forEach(input => input.addEventListener('change', () => setTaskDone(input.dataset.taskCheck, input.checked)));
@@ -1186,7 +1202,6 @@ async function renderTasks() {
   document.querySelectorAll('[data-task-delete]').forEach(button => button.addEventListener('click', () => removeTask(button.dataset.taskDelete)));
   document.querySelectorAll('[data-task-copy]').forEach(button => button.addEventListener('click', () => copyTaskNote(button.dataset.taskCopy)));
 }
-
 async function setTaskDone(id, checked) {
   const taskProgress = { ...(activeShift.taskProgress || {}) };
   if (checked) taskProgress[id] = { count: 1, updatedAt: new Date().toISOString() };
@@ -1228,7 +1243,7 @@ function bindTaskReordering(list) {
     handle.addEventListener('pointermove', event => {
       if (!draggedCard || activeHandle !== handle) return;
       const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-task-card]');
-      if (!target || target === draggedCard) return;
+      if (!target || target === draggedCard || target.parentElement !== list) return;
       const rect = target.getBoundingClientRect();
       const insertBeforeTarget = event.clientY < rect.top + rect.height / 2;
       const nextSibling = insertBeforeTarget ? target : target.nextElementSibling;
@@ -1241,7 +1256,6 @@ function bindTaskReordering(list) {
     handle.addEventListener('pointercancel', finishDrag);
   });
 }
-
 async function addTask(event) {
   event.preventDefault();
   const formElement = event.currentTarget;
