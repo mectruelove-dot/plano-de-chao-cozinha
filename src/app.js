@@ -290,7 +290,7 @@ function launchManagerMarkup(category) {
   const categoryRows = launchConfig.categories.map((item, index) => `<div class="launch-manager-row"><span>${esc(item.name)}${item.active ? '' : ' · arquivado'}</span><div class="launch-manager-actions"><button type="button" class="icon-button" data-launch-move="${esc(item.id)}" data-delta="-1" aria-label="Mover ${esc(item.name)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-launch-move="${esc(item.id)}" data-delta="1" aria-label="Mover ${esc(item.name)} para baixo" ${index === launchConfig.categories.length - 1 ? 'disabled' : ''}>↓</button><button type="button" class="icon-button" data-launch-rename="${esc(item.id)}" aria-label="Renomear ${esc(item.name)}">✎</button><button type="button" class="icon-button" data-launch-toggle="${esc(item.id)}">${item.active ? '−' : '+'}</button></div></div>`).join('');
   const presets = launchConfig.presets[category?.id] || [];
   const presetRows = presets.map((item, index) => `<div class="row"><span>${esc(item)}</span><span class="launch-manager-actions"><button type="button" class="icon-button" data-preset-move="${index}" data-delta="-1" aria-label="Mover ${esc(item)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-preset-move="${index}" data-delta="1" aria-label="Mover ${esc(item)} para baixo" ${index === presets.length - 1 ? 'disabled' : ''}>↓</button><button type="button" class="icon-button" data-preset-rename="${index}" aria-label="Renomear ${esc(item)}">✎</button><button type="button" class="icon-button remove-category" data-preset-remove="${index}" aria-label="Remover ${esc(item)}">×</button></span></div>`).join('');
-  return `<details class="card category-manager"><summary>Gerenciar lançamentos e opções pré-salvas</summary><form id="launchCategoryForm" class="category-add"><input name="category" aria-label="Nova categoria de lançamento" placeholder="Nova categoria" required><button class="secondary small-button" type="submit">Adicionar</button></form><div class="launch-manager-list">${categoryRows}</div>${category ? `<h3 class="launch-preset-heading">Opções de ${esc(category.name)}</h3><form id="launchPresetForm" class="category-add"><input name="preset" aria-label="Nova opção pré-salva" placeholder="Produto pré-salvo" required><button class="secondary small-button" type="submit">Adicionar</button></form><div class="launch-presets">${presetRows || '<div class="meta">Nenhuma opção pré-salva neste tipo.</div>'}</div>` : ''}</details>`;
+  return `<details class="card category-manager"><summary>Gerenciar lançamentos e opções pré-salvas</summary><form id="launchCategoryForm" class="category-add"><input name="category" aria-label="Nova categoria de lançamento" placeholder="Nova categoria" required><button class="secondary small-button" type="submit">Adicionar</button></form><div class="launch-manager-list">${categoryRows}</div>${category ? `<h3 class="launch-preset-heading">Opções de ${esc(category.name)}</h3><form id="launchPresetForm" class="stack launch-preset-form"><div class="batch-name-list" data-launch-preset-list>${Array.from({ length: 3 }, (_, index) => launchPresetNameRow(index)).join('')}</div><button class="secondary small-button" type="submit">Adicionar opções</button></form><div class="launch-presets">${presetRows || '<div class="meta">Nenhuma opção pré-salva neste tipo.</div>'}</div>` : ''}</details>`;
 }
 
 function bindDynamicNameRows(container, makeRow) {
@@ -384,15 +384,23 @@ async function moveLaunchCategory(id, delta) {
   renderLaunches();
 }
 
-async function addLaunchPreset(event) {
+async function addLaunchPresets(event) {
   event.preventDefault();
   const category = launchCategory();
   if (!category) return;
-  const name = String(new FormData(event.currentTarget).get('preset') || '').trim();
+  const names = new FormData(event.currentTarget).getAll('presets').map(value => String(value || '').trim()).filter(Boolean);
+  if (!names.length) { showToast('Informe ao menos um produto pré-salvo.'); return; }
   const presets = [...(launchConfig.presets[category.id] || [])];
-  if (!name || presets.some(item => item.toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) { showToast('Essa opção já existe ou está vazia.'); return; }
-  presets.push(name);
-  await saveLaunchConfig({ ...launchConfig, presets: { ...launchConfig.presets, [category.id]: presets } });
+  const known = new Set(presets.map(item => item.toLocaleLowerCase('pt-BR')));
+  const additions = names.filter(name => {
+    const normalized = name.toLocaleLowerCase('pt-BR');
+    if (known.has(normalized)) return false;
+    known.add(normalized);
+    return true;
+  });
+  if (!additions.length) { showToast('Esses produtos já estão nas opções.'); return; }
+  await saveLaunchConfig({ ...launchConfig, presets: { ...launchConfig.presets, [category.id]: [...presets, ...additions] } });
+  showToast(additions.length === 1 ? 'Opção pré-salva adicionada.' : 'Opções pré-salvas adicionadas.');
   renderLaunches();
 }
 
@@ -419,7 +427,8 @@ async function editLaunchPreset(index, action, delta = 0) {
 
 function bindLaunchManager() {
   document.querySelector('#launchCategoryForm')?.addEventListener('submit', addLaunchCategory);
-  document.querySelector('#launchPresetForm')?.addEventListener('submit', addLaunchPreset);
+  bindDynamicNameRows(document.querySelector('[data-launch-preset-list]'), launchPresetNameRow);
+  document.querySelector('#launchPresetForm')?.addEventListener('submit', addLaunchPresets);
   document.querySelectorAll('[data-launch-rename]').forEach(button => button.addEventListener('click', () => renameLaunchCategory(button.dataset.launchRename)));
   document.querySelectorAll('[data-launch-toggle]').forEach(button => button.addEventListener('click', () => toggleLaunchCategory(button.dataset.launchToggle)));
   document.querySelectorAll('[data-launch-move]').forEach(button => button.addEventListener('click', () => moveLaunchCategory(button.dataset.launchMove, Number(button.dataset.delta))));
@@ -535,6 +544,11 @@ function categoryManagerMarkup() {
 function routeBatchNameRow(index) {
   const id = `route-item-${index + 1}`;
   return `<div class="batch-name-row" data-batch-name-row><label for="${id}">Item ${index + 1}</label><input id="${id}" name="names" data-batch-name placeholder="Nome do item"></div>`;
+}
+
+function launchPresetNameRow(index) {
+  const id = `launch-preset-${index + 1}`;
+  return `<div class="batch-name-row" data-batch-name-row><label for="${id}">Produto ${index + 1}</label><input id="${id}" name="presets" data-batch-name placeholder="Produto pré-salvo"></div>`;
 }
 
 function routeFormMarkup(item = null) {

@@ -24,7 +24,7 @@ button:disabled { cursor: default; opacity: .48; }
 .app-shell { min-height: 100dvh; max-width: 620px; margin: 0 auto; background: var(--cream); padding-bottom: calc(78px + env(safe-area-inset-bottom)); }
 .topbar { height: 62px; position: sticky; top: 0; z-index: 30; background: var(--paper); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; padding: 0 12px 0 16px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 800; letter-spacing: -.02em; }
-.brand-mark { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 11px; background: var(--red); color: #fff; font-weight: 850; font-size: 19px; }
+.brand-icon { display: block; width: 34px; height: 34px; border-radius: 11px; object-fit: cover; }
 .topbar-actions { position: relative; display: flex; align-items: center; gap: 7px; }
 .network-badge { font-size: 10px; color: var(--green); background: #e7f2eb; border-radius: 20px; padding: 6px 9px; }
 .network-badge.offline { color: #685d58; background: #eee9e5; }
@@ -95,6 +95,7 @@ button:disabled { cursor: default; opacity: .48; }
 .category-manager { padding: 11px 13px; box-shadow: none; }
 .category-manager summary, .editor-card summary { font-size: 13px; font-weight: 750; cursor: pointer; }
 .category-add { display: grid; grid-template-columns: 1fr auto; gap: 7px; margin-top: 12px; }
+.launch-preset-form { margin-top: 12px; }
 .category-manager-list { display: grid; gap: 5px; margin-top: 9px; }
 .category-manager-list .row { min-height: 39px; border-top: 1px solid #f0ecea; padding-top: 5px; font-size: 12px; }
 .remove-category { color: #a12920; }
