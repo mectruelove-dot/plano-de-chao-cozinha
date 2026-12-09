@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLaunchBatch, createShiftRecord, filterRouteItems, HOUR_BLOCKS, isCopyableTaskNote, localDateISO, normalizeLaunchConfig, normalizeLaunchHistory, normalizeRouteItem, normalizeTaskCategory, validateBackupShape } from '../src/model.js';
+import { createLaunchBatch, createShiftRecord, filterRouteItems, HOUR_BLOCKS, isCopyableTaskNote, localDateISO, matchesSearch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeRouteItem, normalizeTaskCategory, validateBackupShape } from '../src/model.js';
 import { DEFAULT_LAUNCH_CONFIG } from '../src/data.js';
 
 test('mantém dois plantões distintos na mesma data e inicializa campos de projeção e lançamentos', () => {
@@ -42,6 +42,13 @@ test('filtra por categoria dinâmica, aceita área legada e ordena os itens', ()
   assert.deepEqual(filterRouteItems(items, 'Cozinha').map(item => item.id), ['a']);
   assert.deepEqual(filterRouteItems(items, 'Rota de Validade').map(item => item.id), ['a', 'b']);
   assert.deepEqual(filterRouteItems(items, '__all__').map(item => item.id), ['a', 'b']);
+});
+
+test('busca itens localmente sem diferenciar maiúsculas, minúsculas ou acentos', () => {
+  assert.equal(matchesSearch('Molho Cheddar', 'cheddar'), true);
+  assert.equal(matchesSearch('Câmara fria', 'camara'), true);
+  assert.equal(matchesSearch('Pão de brioche', 'x-burguer'), false);
+  assert.equal(matchesSearch('Qualquer item', ''), true);
 });
 
 test('normaliza desperdício legado sem inventar horário nem classificação', () => {
