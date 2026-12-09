@@ -186,7 +186,7 @@ export function parseReportTimeSeconds(value) {
 export function parseReportPercentage(value) {
   const raw = String(value ?? '').trim().replace(/\s+/g, '').replace(',', '.');
   if (!raw) return null;
-  const normalized = raw.replace(/%$/, '');
+  const normalized = raw.replace(/[✅❌]$/, '').replace(/%$/, '');
   if (!/^\d+(?:\.\d+)?$/.test(normalized)) return null;
   const percentage = Number(normalized);
   return percentage >= 0 && percentage <= 100 ? percentage : null;
@@ -247,10 +247,15 @@ export function buildReportText(templateValue, draft = {}, { shiftLabel = '', mi
     for (const field of section.fields) {
       const value = String(values[`${section.id}:${field.id}`] ?? '').trim();
       const status = classifyReportMetric(field, value);
+      const statusEmoji = status === 'pass' ? '✅' : status === 'fail' ? '❌' : '';
+      const preserveValue = field.metricType === 'percentage' || Number.isFinite(field.maxSeconds);
+      const copiedValue = field.metricType === 'percentage'
+        ? `${parseReportPercentage(value)}%`
+        : value.replace(/\s*[✅❌]$/, '');
       const output = status === 'text' ? (value || missingTime)
         : status === 'missing' ? missingTime
-          : field.metricType === 'percentage' && (status === 'pass' || status === 'fail')
-            ? `${parseReportPercentage(value)}%${status === 'pass' ? '✅' : '❌'}`
+          : preserveValue && statusEmoji
+            ? `${copiedValue}${statusEmoji}`
           : status === 'pass' ? '✅'
             : status === 'fail' ? '❌' : 'Formato inválido';
       lines.push(`${field.label}: ${output}`);

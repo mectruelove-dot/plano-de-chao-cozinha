@@ -140,20 +140,34 @@ test('marca formato inválido e impede cópia enquanto a seção está incluída
   }), false);
 });
 
-test('converte status padrão no COPY sem incluir o valor digitado', () => {
+test('mantém os valores dos tempos no COPY junto ao status calculado', () => {
   const text = buildReportText(DEFAULT_REPORT_TEMPLATE, {
     values: {
-      'last-hour:mfy': '50',
+      'last-hour:mfy': '49',
       'last-hour:oepe': '121',
-      'last-hour:r2p': '90',
-      'last-hour:delivery': '5:01'
+      'last-hour:r2p': '95',
+      'last-hour:delivery': '4:15'
     }
   });
-  assert.match(text, /MFY: ✅/);
-  assert.match(text, /OEPE: ❌/);
-  assert.match(text, /R2P: ✅/);
-  assert.match(text, /Delivery: ❌/);
-  assert.doesNotMatch(text, /MFY: 50/);
+  assert.match(text, /MFY: 49✅/);
+  assert.match(text, /OEPE: 121❌/);
+  assert.match(text, /R2P: 95❌/);
+  assert.match(text, /Delivery: 4:15✅/);
+  assert.match(text, /OEPE: Sem acesso❌/);
+});
+
+test('não duplica o emoji quando ele já vem digitado no valor', () => {
+  const text = buildReportText(DEFAULT_REPORT_TEMPLATE, {
+    values: {
+      'last-hour:mfy': '49✅',
+      'day:delivery': '4:15 ✅',
+      'day:ready-button': '100%✅'
+    }
+  });
+  assert.match(text, /MFY: 49✅/);
+  assert.match(text, /Delivery: 4:15✅/);
+  assert.match(text, /Botão pronto: 100%✅/);
+  assert.doesNotMatch(text, /✅✅|❌❌/);
 });
 
 test('campos de tempo personalizados continuam sendo texto livre', () => {
