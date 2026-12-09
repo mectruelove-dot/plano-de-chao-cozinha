@@ -1,7 +1,7 @@
-const CACHE_NAME = 'plano-chao-v11';
+const CACHE_NAME = 'plano-chao-v12-local-design';
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest', './icon.svg',
-  './src/app.js', './src/db.js', './src/data.js', './src/model.js', './src/photos.js'
+  './src/app.js', './src/db.js', './src/data.js', './src/model.js', './src/photos.js', './src/theme.js'
 ];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));

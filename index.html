@@ -18,6 +18,9 @@
     <header class="topbar">
       <div class="brand"><img class="brand-icon" src="icon.svg" alt=""><strong>Plano de Chão</strong></div>
       <div class="topbar-actions">
+        <button id="themeToggle" class="icon-button theme-toggle" type="button" aria-label="Alternar tema" title="Tema: Sistema">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.64 5.64l1.42 1.42M16.94 16.94l1.42 1.42M18.36 5.64l-1.42 1.42M7.06 16.94l-1.42 1.42M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
         <span id="networkBadge" class="network-badge" aria-live="polite"></span>
         <button id="topMenuToggle" class="icon-button top-menu-toggle" type="button" aria-label="Abrir menu de navegação" aria-haspopup="true" aria-expanded="false" aria-controls="topMenu">⋮</button>
         <nav id="topMenu" class="top-menu" aria-label="Mais telas" hidden>
@@ -32,11 +35,11 @@
     </header>
     <main id="appMain" class="app-main" tabindex="-1" aria-live="polite"></main>
     <nav class="bottom-nav" aria-label="Navegação principal">
-      <button type="button" data-view="shift" class="nav-button active"><span aria-hidden="true">◷</span><small>Plantão</small></button>
-      <button type="button" data-view="launches" class="nav-button"><span aria-hidden="true">＋</span><small>Lançamentos</small></button>
-      <button type="button" data-view="routes" class="nav-button"><span aria-hidden="true">✓</span><small>Rotas</small></button>
-      <button type="button" data-view="tasks" class="nav-button"><span aria-hidden="true">☷</span><small>Tarefas</small></button>
-      <button type="button" data-view="reports" class="nav-button"><span aria-hidden="true">▤</span><small>Relatórios</small></button>
+      <button type="button" data-view="shift" class="nav-button active"><span aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><small>Plantão</small></button>
+      <button type="button" data-view="launches" class="nav-button"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><small>Lançamentos</small></button>
+      <button type="button" data-view="routes" class="nav-button"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m6 12 4 4 8-8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span><small>Rotas</small></button>
+      <button type="button" data-view="tasks" class="nav-button"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 6h10M8 12h10M8 18h10M4 6h.01M4 12h.01M4 18h.01" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></span><small>Tarefas</small></button>
+      <button type="button" data-view="reports" class="nav-button"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 19V9M12 19V5M18 19v-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><small>Relatórios</small></button>
     </nav>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
