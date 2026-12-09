@@ -81,10 +81,10 @@ export function resolvePhotoCaption(key, fallback, templates = {}) {
 }
 
 const DEFAULT_REPORT_METRICS = [
-  { id: 'mfy', label: 'MFY' },
-  { id: 'oepe', label: 'OEPE' },
-  { id: 'r2p', label: 'R2P' },
-  { id: 'delivery', label: 'Delivery' }
+  { id: 'mfy', label: 'MFY', maxSeconds: 50, timeFormat: 'seconds' },
+  { id: 'oepe', label: 'OEPE', maxSeconds: 120, timeFormat: 'seconds' },
+  { id: 'r2p', label: 'R2P', maxSeconds: 90, timeFormat: 'seconds' },
+  { id: 'delivery', label: 'Delivery', maxSeconds: 300, timeFormat: 'duration' }
 ];
 
 export const DEFAULT_REPORT_TEMPLATE = {
@@ -108,11 +108,19 @@ export const DEFAULT_REPORT_TEMPLATE = {
 
 function normalizeReportFields(value, fallback = []) {
   const fields = Array.isArray(value) ? value : fallback;
-  return fields.map((field, index) => ({
-    id: String(field?.id || `field-${index + 1}`),
-    label: String(field?.label || '').trim(),
-    prefix: String(field?.prefix || '')
-  })).filter(field => field.label);
+  return fields.map((field, index) => {
+    const inherited = fallback.find(item => item.id === field?.id) || {};
+    const rawLimit = field?.maxSeconds ?? inherited.maxSeconds;
+    const maxSeconds = rawLimit === undefined || rawLimit === null || rawLimit === '' ? undefined : Number(rawLimit);
+    const timeFormat = String(field?.timeFormat || inherited.timeFormat || '');
+    return {
+      id: String(field?.id || `field-${index + 1}`),
+      label: String(field?.label || '').trim(),
+      prefix: String(field?.prefix || ''),
+      ...(Number.isFinite(maxSeconds) ? { maxSeconds } : {}),
+      ...(timeFormat ? { timeFormat } : {})
+    };
+  }).filter(field => field.label);
 }
 
 export function normalizeReportTemplate(value) {
@@ -139,16 +147,59 @@ export function normalizeReportTemplate(value) {
   };
 }
 
+export function parseReportTimeSeconds(value) {
+  const raw = String(value ?? '').trim().toLowerCase().replace(/\s+/g, '').replace(',', '.');
+  if (!raw) return null;
+  const normalized = raw.replace(/[✅❌]$/, '');
+  if (/^\d+(?:\.\d+)?$/.test(normalized)) return Number(normalized);
+  let match = normalized.match(/^(\d+):([0-5]?\d)(?:m|min)?$/);
+  if (match) return Number(match[1]) * 60 + Number(match[2]);
+  match = normalized.match(/^(\d+(?:\.\d+)?)(?:m|min|minutes?)(\d+(?:\.\d+)?)(?:s|sec|seconds?)?$/);
+  if (match) return Number(match[1]) * 60 + Number(match[2]);
+  match = normalized.match(/^(\d+(?:\.\d+)?)(?:s|sec|seconds?)$/);
+  if (match) return Number(match[1]);
+  match = normalized.match(/^(\d+(?:\.\d+)?)(?:m|min|minutes?)$/);
+  if (match) return Number(match[1]) * 60;
+  return null;
+}
+
+export function classifyReportMetric(field, value) {
+  const limit = Number(field?.maxSeconds);
+  if (!Number.isFinite(limit)) return 'text';
+  const raw = String(value ?? '').trim();
+  if (!raw || /^sem\s*acesso(?:❌)?$/i.test(raw)) return 'missing';
+  if (raw === '✅') return 'pass';
+  if (raw === '❌') return 'fail';
+  const seconds = parseReportTimeSeconds(raw);
+  if (!Number.isFinite(seconds)) return 'invalid';
+  return seconds <= limit ? 'pass' : 'fail';
+}
+
+export function hasInvalidReportMetrics(templateValue, draft = {}) {
+  const template = normalizeReportTemplate(templateValue);
+  const values = draft?.values && typeof draft.values === 'object' ? draft.values : {};
+  for (const section of template.sections) {
+    const configured = draft?.includeSections?.[section.id];
+    const included = typeof configured === 'boolean' ? configured : !section.optional;
+    if (!included) continue;
+    for (const field of section.fields) {
+      const value = values[`${section.id}:${field.id}`];
+      if (String(value ?? '').trim() && classifyReportMetric(field, value) === 'invalid') return true;
+    }
+  }
+  return false;
+}
+
 export function buildReportText(templateValue, draft = {}, { shiftLabel = '', missingTime = 'Sem acesso❌' } = {}) {
   const template = normalizeReportTemplate(templateValue);
   const values = draft?.values && typeof draft.values === 'object' ? draft.values : {};
   const lines = [`*${template.reportHeading}*`, ''];
   for (const section of template.sections) {
-    if (section.optional) {
-      if (draft?.includeSections?.[section.id] !== true) continue;
-      const hasAnyValue = section.fields.some(field => String(values[`${section.id}:${field.id}`] ?? '').trim());
-      if (!hasAnyValue) continue;
-    }
+    const configured = draft?.includeSections?.[section.id];
+    const included = typeof configured === 'boolean' ? configured : !section.optional;
+    if (!included) continue;
+    const hasAnyValue = section.fields.some(field => String(values[`${section.id}:${field.id}`] ?? '').trim());
+    if (section.optional && !hasAnyValue) continue;
     let heading = section.title;
     if (section.id === 'shift' && shiftLabel) heading = `${heading} ${shiftLabel}`;
     if (section.dateRange) {
@@ -159,7 +210,12 @@ export function buildReportText(templateValue, draft = {}, { shiftLabel = '', mi
     lines.push(`*${heading}*`);
     for (const field of section.fields) {
       const value = String(values[`${section.id}:${field.id}`] ?? '').trim();
-      lines.push(`${field.label}: ${value || missingTime}`);
+      const status = classifyReportMetric(field, value);
+      const output = status === 'text' ? (value || missingTime)
+        : status === 'missing' ? missingTime
+          : status === 'pass' ? '✅'
+            : status === 'fail' ? '❌' : 'Formato inválido';
+      lines.push(`${field.label}: ${output}`);
     }
     lines.push('');
   }

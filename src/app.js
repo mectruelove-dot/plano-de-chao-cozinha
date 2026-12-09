@@ -1,6 +1,6 @@
 import { openDatabase, getAll, getOne, saveOne, deleteOne, seedIfEmpty, exportBackup, importBackup } from './db.js';
 import { DEFAULT_LAUNCH_CONFIG, DEFAULT_ROUTE_CATEGORIES, ROUTE_SEED, TASK_CATEGORIES, TASK_SEED } from './data.js';
-import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption, DEFAULT_REPORT_TEMPLATE, normalizeReportTemplate, buildReportText } from './model.js';
+import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption, DEFAULT_REPORT_TEMPLATE, normalizeReportTemplate, buildReportText, classifyReportMetric, hasInvalidReportMetrics } from './model.js';
 import { shareFiles, downloadFile } from './photos.js';
 
 const ACTIVE_KEY = 'plano-cozinha-active-shift';
@@ -91,7 +91,7 @@ function createReportDraft() {
   const today = new Date();
   return {
     values: {},
-    includeSections: { month: false },
+    includeSections: { 'last-hour': true, day: true, shift: true, month: false },
     monthStart: '1',
     monthEnd: today.getDate() > 1 ? String(today.getDate() - 1) : ''
   };
@@ -128,8 +128,7 @@ async function saveReportDraft() {
 
 function reportDraftHasData(draft = reportDraft) {
   return Boolean(draft && (
-    Object.values(draft.values || {}).some(value => String(value ?? '').trim()) ||
-    Object.values(draft.includeSections || {}).some(Boolean)
+    Object.values(draft.values || {}).some(value => String(value ?? '').trim())
   ));
 }
 
@@ -323,18 +322,32 @@ function reportSectionHeading(section) {
   return section.id === 'shift' && activeShift ? `${section.title} ${shiftTypeLabel(activeShift.type)}` : section.title;
 }
 
+function reportMetricStatusText(status) {
+  if (status === 'missing') return 'Sem acesso❌';
+  if (status === 'pass') return '✅';
+  if (status === 'fail') return '❌';
+  return 'Formato inválido';
+}
+
 function reportValueFieldMarkup(field, scope = 'other') {
   const key = scope === 'other' ? field.id : `${scope}:${field.id}`;
   const value = reportDraft.values?.[key] ?? '';
   const suffix = field.prefix ? ` (${field.prefix.trim()})` : '';
-  return `<label class="field report-value-field"><span>${esc(field.label + suffix)}</span><input type="text" data-report-value="${esc(key)}" value="${esc(value)}" autocomplete="off"></label>`;
+  const threshold = Number.isFinite(field.maxSeconds);
+  const helper = field.timeFormat === 'duration'
+    ? 'Segundos, m:ss ou XmYs (ex.: 4:18): até 5:00 ✅; acima de 5:00 ❌.'
+    : threshold ? `Segundos: até ${field.maxSeconds} ✅; acima de ${field.maxSeconds} ❌.` : '';
+  const placeholder = threshold ? (field.timeFormat === 'duration' ? 'Ex.: 4:18' : `Ex.: ${field.maxSeconds}`) : '';
+  const result = threshold ? `<small class="muted-note report-metric-result" data-report-result="${esc(key)}">Resultado: ${esc(reportMetricStatusText(classifyReportMetric(field, value)))}</small>` : '';
+  return `<label class="field report-value-field"><span>${esc(field.label + suffix)}</span><input type="text" data-report-value="${esc(key)}" value="${esc(value)}" ${placeholder ? `placeholder="${placeholder}"` : ''} autocomplete="off"></label>${threshold ? `<small class="muted-note">${esc(helper)}</small>${result}` : ''}`;
 }
 
 function reportSectionFormMarkup(section) {
-  const included = !section.optional || reportDraft.includeSections?.[section.id] === true;
+  const configured = reportDraft.includeSections?.[section.id];
+  const included = typeof configured === 'boolean' ? configured : !section.optional;
   const period = section.dateRange ? `<div class="report-period-row"><label class="field"><span>De (dia)</span><input type="number" min="1" max="31" inputmode="numeric" data-report-month="start" value="${esc(reportDraft.monthStart)}"></label><label class="field"><span>Até (dia)</span><input type="number" min="1" max="31" inputmode="numeric" data-report-month="end" value="${esc(reportDraft.monthEnd)}"></label></div>` : '';
   const fields = section.fields.map(field => reportValueFieldMarkup(field, section.id)).join('');
-  return `<section class="card report-section"><h2>${esc(reportSectionHeading(section))}</h2>${section.optional ? `<label class="report-include-toggle"><input type="checkbox" data-report-section-toggle="${esc(section.id)}" ${included ? 'checked' : ''}><span>Incluir esta seção no relatório</span></label>` : ''}${included ? `${period}<div class="report-fields">${fields || '<p class="muted-note">Nenhum campo configurado.</p>'}</div>` : '<p class="muted-note">Esta seção não aparecerá no COPY enquanto estiver desmarcada.</p>'}</section>`;
+  return `<section class="card report-section"><h2>${esc(reportSectionHeading(section))}</h2><label class="report-include-toggle"><input type="checkbox" data-report-section-toggle="${esc(section.id)}" ${included ? 'checked' : ''}><span>Incluir esta seção no relatório</span></label>${included ? `${period}<div class="report-fields">${fields || '<p class="muted-note">Nenhum campo configurado.</p>'}</div>` : '<p class="muted-note">Esta seção não aparecerá no COPY enquanto estiver desmarcada.</p>'}</section>`;
 }
 
 function reportFormMarkup() {
@@ -478,6 +491,17 @@ function updateReportPreview() {
   const draft = collectReportDraftFromForm();
   const preview = document.querySelector('#reportPreview');
   if (preview) preview.textContent = buildReportText(reportTemplate, draft, { shiftLabel: activeShift ? shiftTypeLabel(activeShift.type) : '' });
+  for (const output of document.querySelectorAll('[data-report-result]')) {
+    const key = output.dataset.reportResult;
+    let metric = null;
+    for (const section of reportTemplate.sections) {
+      const prefix = `${section.id}:`;
+      if (!key.startsWith(prefix)) continue;
+      metric = section.fields.find(field => field.id === key.slice(prefix.length)) || null;
+      if (metric) break;
+    }
+    if (metric) output.textContent = `Resultado: ${reportMetricStatusText(classifyReportMetric(metric, draft.values[key]))}`;
+  }
   scheduleReportDraftSave();
 }
 
@@ -485,6 +509,10 @@ async function copyReportToClipboard() {
   const draft = collectReportDraftFromForm();
   let saved = true;
   try { await saveReportDraft(); } catch { saved = false; }
+  if (hasInvalidReportMetrics(reportTemplate, draft)) {
+    showToast('Corrija os tempos em formato inválido antes de copiar.');
+    return;
+  }
   const text = buildReportText(reportTemplate, draft, { shiftLabel: activeShift ? shiftTypeLabel(activeShift.type) : '' });
   try {
     if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
