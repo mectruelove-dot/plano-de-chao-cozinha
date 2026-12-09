@@ -121,6 +121,11 @@ button:disabled { cursor: default; opacity: .48; }
 .photo-buttons { display: flex; flex: 0 0 auto; gap: 3px; }
 .photo-download, .photo-remove { min-width: 30px; min-height: 30px; width: 30px; height: 30px; padding: 3px; }
 .photo-remove { color: #a12920; }
+.photo-caption-editor { display: grid; gap: 8px; margin: 9px 0; padding: 10px; border: 1px solid var(--line); border-radius: 11px; background: #fcfaf9; }
+.photo-caption-editor label { display: grid; gap: 5px; color: #4c4647; font-size: 11px; font-weight: 750; }
+.photo-caption-editor textarea { width: 100%; min-height: 58px; resize: vertical; border: 1px solid #d9cfcd; border-radius: 9px; background: #fff; padding: 9px 10px; color: var(--ink); outline: none; }
+.photo-caption-editor textarea:focus { border-color: var(--red); box-shadow: 0 0 0 3px rgba(165, 31, 48, .12); }
+.photo-caption-editor button { justify-self: end; }
 .category-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .category-choice { display: flex; align-items: center; gap: 7px; min-height: 39px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; font-size: 11px; font-weight: 650; }
 .category-choice input { width: 17px; height: 17px; accent-color: var(--red); flex: 0 0 auto; }

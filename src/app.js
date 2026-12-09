@@ -1,6 +1,6 @@
 import { openDatabase, getAll, getOne, saveOne, deleteOne, seedIfEmpty, exportBackup, importBackup } from './db.js';
 import { DEFAULT_LAUNCH_CONFIG, DEFAULT_ROUTE_CATEGORIES, ROUTE_SEED, TASK_CATEGORIES, TASK_SEED } from './data.js';
-import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, isCopyableTaskNote } from './model.js';
+import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption } from './model.js';
 import { shareFiles, downloadFile } from './photos.js';
 
 const ACTIVE_KEY = 'plano-cozinha-active-shift';
@@ -20,6 +20,7 @@ let projectionEditing = false;
 const routePhotoQueue = new Map();
 const taskPhotoQueue = new Map();
 const wastePhotoQueue = new Map();
+let photoCaptionTemplates = {};
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const shiftTypeLabel = type => type === 'day' ? 'Diurno' : 'Noturno';
@@ -67,6 +68,49 @@ async function loadLaunchConfig() {
 async function saveLaunchConfig(next) {
   launchConfig = normalizeLaunchConfig(next, DEFAULT_LAUNCH_CONFIG);
   await saveOne(db, 'settings', { id: 'launch-config', value: launchConfig });
+}
+
+async function loadPhotoCaptionTemplates() {
+  const setting = await getOne(db, 'settings', 'photo-captions');
+  photoCaptionTemplates = normalizePhotoCaptionTemplates(setting?.value);
+}
+
+async function savePhotoCaptionTemplate(key, caption) {
+  photoCaptionTemplates = { ...photoCaptionTemplates, [key]: String(caption ?? '') };
+  await saveOne(db, 'settings', { id: 'photo-captions', value: photoCaptionTemplates });
+}
+
+function photoCaptionMarkup(key, fallback) {
+  const caption = resolvePhotoCaption(key, fallback, photoCaptionTemplates);
+  return `<div class="photo-caption-editor"><label><span>Mensagem que acompanha as fotos</span><textarea rows="2" data-photo-caption="${esc(key)}">${esc(caption)}</textarea></label><button type="button" class="secondary small-button" data-photo-caption-save="${esc(key)}">Salvar padrão</button></div>`;
+}
+
+function photoCaptionValue(key, fallback) {
+  const field = [...document.querySelectorAll('[data-photo-caption]')].find(input => input.dataset.photoCaption === key);
+  return field ? field.value : resolvePhotoCaption(key, fallback, photoCaptionTemplates);
+}
+
+function bindPhotoCaptionEditors() {
+  document.querySelectorAll('[data-photo-caption-save]').forEach(button => button.addEventListener('click', async () => {
+    const field = button.closest('.photo-caption-editor')?.querySelector('[data-photo-caption]');
+    if (!field) return;
+    try {
+      await savePhotoCaptionTemplate(field.dataset.photoCaption, field.value);
+      showToast('Mensagem padrão salva.');
+    } catch {
+      showToast('Não foi possível salvar a mensagem neste aparelho.');
+    }
+  }));
+}
+
+async function persistPhotoCaptionBeforeShare(key, caption) {
+  try {
+    await savePhotoCaptionTemplate(key, caption);
+    return true;
+  } catch {
+    showToast('Não foi possível salvar a mensagem; as fotos continuam na lista.');
+    return false;
+  }
 }
 
 function launchCategory(id = activeLaunchCategory) {
@@ -447,11 +491,14 @@ async function renderLaunches() {
   const category = launchCategory();
   const activeCategories = launchConfig.categories.filter(item => item.active);
   const tabs = launchTabsMarkup();
+  const launchPhotoCount = wastePhotoQueue.get(activeShift.id)?.length || 0;
+  const captionEditor = category?.supportsPhotos && launchPhotoCount ? photoCaptionMarkup(`launch:${category.id}`, 'Desperdício✅') : '';
   const form = category?.active ? `<section class="card launch-card"><h2>${esc(category.name)}</h2><form id="launchForm" class="launch-form"><div class="launch-rows" data-launch-rows>${Array.from({ length: 3 }, (_, index) => launchRowMarkup(category, index)).join('')}</div><button class="primary wide-button" type="submit">Lançar</button></form>${category.supportsPhotos ? `<div class="waste-photo-tools"><label class="secondary small-button photo-picker">Tirar foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-waste-photo></label><button type="button" id="shareWastePhotos" class="secondary small-button" ${wastePhotoQueue.get(activeShift.id)?.length ? '' : 'disabled'}>Enviar foto${wastePhotoQueue.get(activeShift.id)?.length ? ` (${wastePhotoQueue.get(activeShift.id).length})` : ''}</button></div>${queuedPhotosMarkup(wastePhotoQueue, activeShift.id, 'waste')}` : ''}${launchHistoryMarkup(category)}</section>` : '<section class="card notice">Ative ou crie uma categoria para fazer lançamentos.</section>';
-  main.innerHTML = `${pageHeading('Lançamentos')}${tabs}${form}${category?.kind === 'waste' ? legacyWasteHistoryMarkup() : ''}${launchManagerMarkup(category)}${activeCategories.length ? '' : '<div class="empty">Não há tipos ativos. Reative um tipo no gerenciador.</div>'}`;
+  main.innerHTML = `${pageHeading('Lançamentos')}${tabs}${form}${captionEditor}${category?.kind === 'waste' ? legacyWasteHistoryMarkup() : ''}${launchManagerMarkup(category)}${activeCategories.length ? '' : '<div class="empty">Não há tipos ativos. Reative um tipo no gerenciador.</div>'}`;
   bindViewButtons();
   if (category?.active) bindLaunchForm(category);
   bindLaunchManager();
+  bindPhotoCaptionEditors();
   document.querySelectorAll('[data-launch-category]').forEach(button => button.addEventListener('click', () => { activeLaunchCategory = button.dataset.launchCategory; renderLaunches(); }));
   document.querySelectorAll('[data-batch-posted]').forEach(input => input.addEventListener('change', async () => {
     const launches = normalizeLaunchHistory(activeShift.launches || []).map(batch => batch.id === input.dataset.batchPosted ? { ...batch, dashboardLaunched: input.checked } : batch);
@@ -474,7 +521,11 @@ async function renderLaunches() {
 async function shareWastePhotos(shiftId) {
   const photos = wastePhotoQueue.get(shiftId) || [];
   if (!photos.length) return;
-  const result = await shareFiles(photos.map(photo => photo.file), 'Desperdício✅');
+  const category = launchCategory();
+  const key = `launch:${category?.id || activeLaunchCategory}`;
+  const caption = photoCaptionValue(key, 'Desperdício✅');
+  if (!await persistPhotoCaptionBeforeShare(key, caption)) return;
+  const result = await shareFiles(photos.map(photo => photo.file), caption);
   if (result.shared) {
     wastePhotoQueue.delete(shiftId);
     showToast('Compartilhamento aberto. Escolha o WhatsApp e o grupo.');
@@ -596,7 +647,10 @@ async function shareRoutePhotos(area) {
   const items = filterRouteItems((await getAll(db, 'routes')).map(normalizeRouteItem), area);
   const photos = items.flatMap(item => routePhotoQueue.get(item.id) || []);
   if (!photos.length) { showToast('Adicione fotos primeiro.'); return; }
-  const result = await shareFiles(photos.map(photo => photo.file), routeShareText(area));
+  const key = `route:${area}`;
+  const caption = photoCaptionValue(key, routeShareText(area));
+  if (!await persistPhotoCaptionBeforeShare(key, caption)) return;
+  const result = await shareFiles(photos.map(photo => photo.file), caption);
   if (result.shared) {
     for (const item of items) routePhotoQueue.delete(item.id);
     showToast('Compartilhamento aberto. Escolha o WhatsApp e o grupo.');
@@ -625,6 +679,7 @@ async function renderRoutes() {
   const runControls = routeFilter === ALL_AREAS ? '<div class="run-hint">Escolha uma área para marcar uma rodada.</div>' : `<div class="run-controls"><select id="routeRunSelect" aria-label="Rodada">${runs.map((run, index) => `<option value="${esc(run.id)}" ${run.id === currentRun?.id ? 'selected' : ''}>${esc(run.label || `Rodada ${index + 1}`)} · ${shortTimeLabel(run.createdAt)}</option>`).join('')}</select><button type="button" id="newRouteRun" class="secondary small-button">Nova rodada</button></div>`;
   const pendingCount = routeFilter === ALL_AREAS ? 0 : visible.reduce((sum, item) => sum + (routePhotoQueue.get(item.id)?.length || 0), 0);
   const shareButton = routeFilter === ALL_AREAS ? '' : `<button type="button" id="shareRoutePhotos" class="secondary share-button" ${pendingCount ? '' : 'disabled'}>Compartilhar fotos${pendingCount ? ` (${pendingCount})` : ''}</button>`;
+  const captionEditor = routeFilter !== ALL_AREAS && pendingCount ? photoCaptionMarkup(`route:${routeFilter}`, routeShareText(routeFilter)) : '';
   const itemCards = visible.map((item, index) => {
     const checked = currentRun?.checks?.[item.id]?.checked === true;
     const details = [item.areas.join(' · '), item.locationDetail].filter(Boolean).join(' · ');
@@ -632,9 +687,10 @@ async function renderRoutes() {
       ${queuedPhotosMarkup(routePhotoQueue, item.id, 'route')}
       <div class="route-actions"><button type="button" class="quiet small-button" data-route-edit="${esc(item.id)}">Editar</button><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-route-photo="${esc(item.id)}"></label><button type="button" class="icon-button" data-route-up="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-route-down="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para baixo" ${index === visible.length - 1 ? 'disabled' : ''}>↓</button></div></article>`;
   }).join('');
-  main.innerHTML = `${pageHeading('Rota de Validade')}${filters}${runControls}<div class="route-share-row">${shareButton}</div>${categoryManagerMarkup()}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><details id="routeEditor" class="card editor-card"><summary>Adicionar itens</summary>${routeFormMarkup()}</details>`;
+  main.innerHTML = `${pageHeading('Rota de Validade')}${filters}${runControls}<div class="route-share-row">${shareButton}</div>${captionEditor}${categoryManagerMarkup()}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><details id="routeEditor" class="card editor-card"><summary>Adicionar itens</summary>${routeFormMarkup()}</details>`;
   bindDynamicNameRows(document.querySelector('[data-route-name-list]'), routeBatchNameRow);
   bindViewButtons();
+  bindPhotoCaptionEditors();
   document.querySelectorAll('[data-route-filter]').forEach(button => button.addEventListener('click', () => {
     routeFilter = button.dataset.routeFilter;
     renderRoutes();
@@ -786,7 +842,7 @@ async function renderTasks() {
   const cards = tasks.map(task => {
     const done = Number(progress[task.id]?.count) > 0;
     return `<article class="task-card ${done ? 'completed' : ''}" data-task-card="${esc(task.id)}"><div class="task-card-header"><label class="task-check-row"><input class="task-checkbox" type="checkbox" data-task-check="${esc(task.id)}" ${done ? 'checked' : ''}><span class="checkmark" aria-hidden="true"></span><strong>${esc(task.title)}</strong></label><button type="button" class="task-drag-handle" data-task-drag aria-label="Arrastar ${esc(task.title)} para ordenar">↕</button></div>
-      <span class="tag">${esc(normalizeTaskCategory(task))}</span>${task.note ? `<p class="task-note">${esc(task.note)}</p>${isCopyableTaskNote(task) ? `<div class="task-note-actions"><button type="button" class="secondary small-button copy-note-button" data-task-copy="${esc(task.id)}">Copiar observação</button></div>` : ''}` : ''}${queuedPhotosMarkup(taskPhotoQueue, task.id, 'task')}
+      <span class="tag">${esc(normalizeTaskCategory(task))}</span>${task.note ? `<p class="task-note">${esc(task.note)}</p>${isCopyableTaskNote(task) ? `<div class="task-note-actions"><button type="button" class="secondary small-button copy-note-button" data-task-copy="${esc(task.id)}">Copiar observação</button></div>` : ''}` : ''}${queuedPhotosMarkup(taskPhotoQueue, task.id, 'task')}${taskPhotoQueue.get(task.id)?.length ? photoCaptionMarkup(`task:${task.id}`, `Tarefa ${task.title}✅`) : ''}
       <div class="task-actions"><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-task-photo="${esc(task.id)}"></label>${taskPhotoShareButton(task.id)}<button type="button" class="quiet small-button" data-task-edit="${esc(task.id)}">Editar</button><button type="button" class="danger small-button" data-task-delete="${esc(task.id)}">Remover</button></div></article>`;
   }).join('');
   const filters = `<div class="task-filter" aria-label="Filtrar tarefas">${['all', ...TASK_CATEGORIES].map(category => `<button type="button" data-task-filter="${esc(category)}" class="${taskFilter === category ? 'selected' : ''}" aria-pressed="${taskFilter === category}">${category === 'all' ? 'Todas' : esc(category)}</button>`).join('')}</div>`;
@@ -802,6 +858,7 @@ async function renderTasks() {
     renderTasks();
   }));
   bindPhotoQueueActions(taskPhotoQueue, 'task', renderTasks);
+  bindPhotoCaptionEditors();
   document.querySelectorAll('[data-task-photo-share]').forEach(button => button.addEventListener('click', () => shareTaskPhotos(button.dataset.taskPhotoShare)));
   document.querySelectorAll('[data-task-edit]').forEach(button => button.addEventListener('click', () => editTask(button.dataset.taskEdit)));
   document.querySelectorAll('[data-task-delete]').forEach(button => button.addEventListener('click', () => removeTask(button.dataset.taskDelete)));
@@ -915,7 +972,11 @@ async function shareTaskPhotos(taskId) {
   const task = await getOne(db, 'tasks', taskId);
   const photos = taskPhotoQueue.get(taskId) || [];
   if (!photos.length) return;
-  const result = await shareFiles(photos.map(photo => photo.file), `Tarefa ${task?.title || ''}✅`);
+  const key = `task:${taskId}`;
+  const fallback = `Tarefa ${task?.title || ''}✅`;
+  const caption = photoCaptionValue(key, fallback);
+  if (!await persistPhotoCaptionBeforeShare(key, caption)) return;
+  const result = await shareFiles(photos.map(photo => photo.file), caption);
   if (result.shared) {
     taskPhotoQueue.delete(taskId);
     showToast('Compartilhamento aberto. Escolha o WhatsApp e o grupo.');
@@ -971,6 +1032,7 @@ async function renderHistory() {
       await seedIfEmpty(db, ROUTE_SEED, TASK_SEED);
       await loadCategories();
       await loadLaunchConfig();
+      await loadPhotoCaptionTemplates();
       await loadActiveShift();
       showToast(`Importado: ${counts.shifts} plantão(ões), ${counts.routes} rotas, ${counts.tasks} tarefas.`);
       renderHistory();
@@ -1018,6 +1080,7 @@ async function start() {
     await seedIfEmpty(db, ROUTE_SEED, TASK_SEED);
     await loadCategories();
     await loadLaunchConfig();
+    await loadPhotoCaptionTemplates();
     await loadActiveShift();
     document.querySelectorAll('.nav-button').forEach(button => button.addEventListener('click', () => navTo(button.dataset.view)));
     bindTopMenu();

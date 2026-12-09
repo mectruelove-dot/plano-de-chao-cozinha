@@ -67,6 +67,19 @@ export function normalizeLaunchConfig(value, defaults = { categories: [], preset
   return { categories, presets };
 }
 
+export function normalizePhotoCaptionTemplates(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([key, caption]) => typeof key === 'string' && typeof caption === 'string'));
+}
+
+export function resolvePhotoCaption(key, fallback, templates = {}) {
+  const normalizedKey = String(key ?? '');
+  const normalized = normalizePhotoCaptionTemplates(templates);
+  return Object.prototype.hasOwnProperty.call(normalized, normalizedKey)
+    ? normalized[normalizedKey]
+    : String(fallback ?? '');
+}
+
 export function localDateISO(date = new Date()) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
