@@ -1,4 +1,4 @@
-const CACHE_NAME = 'plano-chao-v8';
+const CACHE_NAME = 'plano-chao-v9';
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest', './icon.svg',
   './src/app.js', './src/db.js', './src/data.js', './src/model.js', './src/photos.js'

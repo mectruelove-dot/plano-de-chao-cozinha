@@ -84,7 +84,10 @@ async function loadPhotoCaptionTemplates() {
 async function loadReportTemplate() {
   const setting = await getOne(db, 'settings', 'report-template');
   reportTemplate = normalizeReportTemplate(setting?.value || DEFAULT_REPORT_TEMPLATE);
-  if (!setting) await saveOne(db, 'settings', { id: 'report-template', value: reportTemplate });
+  const storedVersion = Number(setting?.value?.version) || 0;
+  if (!setting || storedVersion < reportTemplate.version) {
+    await saveOne(db, 'settings', { id: 'report-template', value: reportTemplate });
+  }
 }
 
 function createReportDraft() {
@@ -333,13 +336,17 @@ function reportValueFieldMarkup(field, scope = 'other') {
   const key = scope === 'other' ? field.id : `${scope}:${field.id}`;
   const value = reportDraft.values?.[key] ?? '';
   const suffix = field.prefix ? ` (${field.prefix.trim()})` : '';
-  const threshold = Number.isFinite(field.maxSeconds);
-  const helper = field.timeFormat === 'duration'
+  const secondsMetric = Number.isFinite(field.maxSeconds);
+  const percentageMetric = field.metricType === 'percentage' && Number.isFinite(field.minPercent);
+  const numericMetric = secondsMetric || percentageMetric;
+  const helper = percentageMetric
+    ? `Porcentagem: abaixo de ${field.minPercent}% ❌; ${field.minPercent}% ou mais ✅.`
+    : field.timeFormat === 'duration'
     ? 'Segundos, m:ss ou XmYs (ex.: 4:18): até 5:00 ✅; acima de 5:00 ❌.'
-    : threshold ? `Segundos: até ${field.maxSeconds} ✅; acima de ${field.maxSeconds} ❌.` : '';
-  const placeholder = threshold ? (field.timeFormat === 'duration' ? 'Ex.: 4:18' : `Ex.: ${field.maxSeconds}`) : '';
-  const result = threshold ? `<small class="muted-note report-metric-result" data-report-result="${esc(key)}">Resultado: ${esc(reportMetricStatusText(classifyReportMetric(field, value)))}</small>` : '';
-  return `<label class="field report-value-field"><span>${esc(field.label + suffix)}</span><input type="text" data-report-value="${esc(key)}" value="${esc(value)}" ${placeholder ? `placeholder="${placeholder}"` : ''} autocomplete="off"></label>${threshold ? `<small class="muted-note">${esc(helper)}</small>${result}` : ''}`;
+    : secondsMetric ? `Segundos: até ${field.maxSeconds} ✅; acima de ${field.maxSeconds} ❌.` : '';
+  const placeholder = percentageMetric ? 'Ex.: 100%' : secondsMetric ? (field.timeFormat === 'duration' ? 'Ex.: 4:18' : `Ex.: ${field.maxSeconds}`) : '';
+  const result = numericMetric ? `<small class="muted-note report-metric-result" data-report-result="${esc(key)}">Resultado: ${esc(reportMetricStatusText(classifyReportMetric(field, value)))}</small>` : '';
+  return `<label class="field report-value-field"><span>${esc(field.label + suffix)}</span><input type="text" data-report-value="${esc(key)}" value="${esc(value)}" ${placeholder ? `placeholder="${placeholder}"` : ''} autocomplete="off"></label>${numericMetric ? `<small class="muted-note">${esc(helper)}</small>${result}` : ''}`;
 }
 
 function reportSectionFormMarkup(section) {
@@ -355,7 +362,7 @@ function reportFormMarkup() {
   const otherFields = reportTemplate.otherFields.map(field => reportValueFieldMarkup(field, 'other')).join('');
   const text = buildReportText(reportTemplate, reportDraft, { shiftLabel: activeShift ? shiftTypeLabel(activeShift.type) : '' });
   const todos = reportTemplate.footer.trim() ? `<label class="report-include-toggle"><input type="checkbox" data-report-todos ${(reportDraft.includeTodos ?? reportTemplate.includeTodos) ? 'checked' : ''}><span>Incluir ${esc(reportTemplate.footer)}</span></label>` : '';
-  return `<section class="card report-compose-card"><div class="row"><h2>Novo relatório</h2><button type="button" class="quiet small-button" data-report-back>Voltar</button></div><p>Tempos vazios aparecem como “Sem acesso❌”. A seção do mês só aparece se ao menos um tempo for preenchido.</p></section>${sections}<section class="card report-section"><h2>${esc(reportTemplate.otherTitle)}</h2><div class="report-fields">${otherFields || '<p class="muted-note">Nenhum campo configurado.</p>'}</div>${todos}</section><section class="card report-preview-card"><h2>Prévia para copiar</h2><pre id="reportPreview" class="report-preview" aria-live="off">${esc(text)}</pre><button type="button" class="primary wide-button" id="copyReport">Copiar relatório</button></section>`;
+  return `<section class="card report-compose-card"><div class="row"><h2>Novo relatório</h2><button type="button" class="quiet small-button" data-report-back>Voltar</button></div><p>Tempos e porcentagens vazios aparecem como “Sem acesso❌”. A seção do mês só aparece se ao menos um tempo for preenchido.</p></section>${sections}<section class="card report-section"><h2>${esc(reportTemplate.otherTitle)}</h2><div class="report-fields">${otherFields || '<p class="muted-note">Nenhum campo configurado.</p>'}</div>${todos}</section><section class="card report-preview-card"><h2>Prévia para copiar</h2><pre id="reportPreview" class="report-preview" aria-live="off">${esc(text)}</pre><button type="button" class="primary wide-button" id="copyReport">Copiar relatório</button></section>`;
 }
 
 function reportTemplateFieldRowMarkup(field, scope, index, count) {

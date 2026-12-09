@@ -87,12 +87,18 @@ const DEFAULT_REPORT_METRICS = [
   { id: 'delivery', label: 'Delivery', maxSeconds: 300, timeFormat: 'duration' }
 ];
 
+const DEFAULT_REPORT_DAY_METRICS = [
+  ...DEFAULT_REPORT_METRICS,
+  { id: 'ready-button', label: 'Botão pronto', minPercent: 90, metricType: 'percentage' }
+];
+
 export const DEFAULT_REPORT_TEMPLATE = {
+  version: 2,
   displayTitle: 'Relatório Tempos',
   reportHeading: 'Acompanhamento Loja (DCR)',
   sections: [
     { id: 'last-hour', title: 'Tempos acumulados última hora', optional: false, dateRange: false, fields: DEFAULT_REPORT_METRICS },
-    { id: 'day', title: 'Tempos acumulados do dia', optional: false, dateRange: false, fields: DEFAULT_REPORT_METRICS },
+    { id: 'day', title: 'Tempos acumulados do dia', optional: false, dateRange: false, fields: DEFAULT_REPORT_DAY_METRICS },
     { id: 'shift', title: 'Tempos acumulados do plantão', optional: false, dateRange: false, fields: DEFAULT_REPORT_METRICS },
     { id: 'month', title: 'Tempos acumulados do mês', optional: true, dateRange: true, fields: DEFAULT_REPORT_METRICS }
   ],
@@ -112,12 +118,17 @@ function normalizeReportFields(value, fallback = []) {
     const inherited = fallback.find(item => item.id === field?.id) || {};
     const rawLimit = field?.maxSeconds ?? inherited.maxSeconds;
     const maxSeconds = rawLimit === undefined || rawLimit === null || rawLimit === '' ? undefined : Number(rawLimit);
+    const rawMinPercent = field?.minPercent ?? inherited.minPercent;
+    const minPercent = rawMinPercent === undefined || rawMinPercent === null || rawMinPercent === '' ? undefined : Number(rawMinPercent);
     const timeFormat = String(field?.timeFormat || inherited.timeFormat || '');
+    const metricType = String(field?.metricType || inherited.metricType || '');
     return {
       id: String(field?.id || `field-${index + 1}`),
       label: String(field?.label || '').trim(),
       prefix: String(field?.prefix || ''),
       ...(Number.isFinite(maxSeconds) ? { maxSeconds } : {}),
+      ...(Number.isFinite(minPercent) ? { minPercent } : {}),
+      ...(metricType ? { metricType } : {}),
       ...(timeFormat ? { timeFormat } : {})
     };
   }).filter(field => field.label);
@@ -125,6 +136,7 @@ function normalizeReportFields(value, fallback = []) {
 
 export function normalizeReportTemplate(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const templateVersion = Number(source.version) || 1;
   const sourceSections = Array.isArray(source.sections) ? source.sections : DEFAULT_REPORT_TEMPLATE.sections;
   const sections = sourceSections.map((section, index) => {
     const fallback = DEFAULT_REPORT_TEMPLATE.sections.find(item => item.id === section?.id) || DEFAULT_REPORT_TEMPLATE.sections[index];
@@ -136,7 +148,15 @@ export function normalizeReportTemplate(value) {
       fields: normalizeReportFields(section?.fields, fallback?.fields || [])
     };
   }).filter(section => section.title);
+  if (templateVersion < DEFAULT_REPORT_TEMPLATE.version) {
+    const daySection = sections.find(section => section.id === 'day');
+    const readyButton = DEFAULT_REPORT_DAY_METRICS.find(field => field.id === 'ready-button');
+    if (daySection && readyButton && !daySection.fields.some(field => field.id === readyButton.id)) {
+      daySection.fields.push({ ...readyButton });
+    }
+  }
   return {
+    version: DEFAULT_REPORT_TEMPLATE.version,
     displayTitle: String(source.displayTitle || DEFAULT_REPORT_TEMPLATE.displayTitle).trim() || DEFAULT_REPORT_TEMPLATE.displayTitle,
     reportHeading: String(source.reportHeading || DEFAULT_REPORT_TEMPLATE.reportHeading).trim() || DEFAULT_REPORT_TEMPLATE.reportHeading,
     sections,
@@ -163,13 +183,29 @@ export function parseReportTimeSeconds(value) {
   return null;
 }
 
+export function parseReportPercentage(value) {
+  const raw = String(value ?? '').trim().replace(/\s+/g, '').replace(',', '.');
+  if (!raw) return null;
+  const normalized = raw.replace(/%$/, '');
+  if (!/^\d+(?:\.\d+)?$/.test(normalized)) return null;
+  const percentage = Number(normalized);
+  return percentage >= 0 && percentage <= 100 ? percentage : null;
+}
+
 export function classifyReportMetric(field, value) {
   const limit = Number(field?.maxSeconds);
-  if (!Number.isFinite(limit)) return 'text';
+  const percentLimit = Number(field?.minPercent);
+  const percentageMetric = field?.metricType === 'percentage' && Number.isFinite(percentLimit);
+  if (!Number.isFinite(limit) && !percentageMetric) return 'text';
   const raw = String(value ?? '').trim();
   if (!raw || /^sem\s*acesso(?:❌)?$/i.test(raw)) return 'missing';
   if (raw === '✅') return 'pass';
   if (raw === '❌') return 'fail';
+  if (percentageMetric) {
+    const percentage = parseReportPercentage(raw);
+    if (!Number.isFinite(percentage)) return 'invalid';
+    return percentage >= percentLimit ? 'pass' : 'fail';
+  }
   const seconds = parseReportTimeSeconds(raw);
   if (!Number.isFinite(seconds)) return 'invalid';
   return seconds <= limit ? 'pass' : 'fail';
@@ -213,6 +249,8 @@ export function buildReportText(templateValue, draft = {}, { shiftLabel = '', mi
       const status = classifyReportMetric(field, value);
       const output = status === 'text' ? (value || missingTime)
         : status === 'missing' ? missingTime
+          : field.metricType === 'percentage' && (status === 'pass' || status === 'fail')
+            ? `${parseReportPercentage(value)}%${status === 'pass' ? '✅' : '❌'}`
           : status === 'pass' ? '✅'
             : status === 'fail' ? '❌' : 'Formato inválido';
       lines.push(`${field.label}: ${output}`);

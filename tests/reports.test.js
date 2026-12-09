@@ -6,6 +6,7 @@ import {
   classifyReportMetric,
   hasInvalidReportMetrics,
   normalizeReportTemplate,
+  parseReportPercentage,
   parseReportTimeSeconds
 } from '../src/model.js';
 
@@ -15,7 +16,31 @@ test('configuração padrão contém as seções, campos e limites do relatório
   assert.deepEqual(template.sections.map(section => section.id), ['last-hour', 'day', 'shift', 'month']);
   assert.deepEqual(template.sections[0].fields.map(field => field.label), ['MFY', 'OEPE', 'R2P', 'Delivery']);
   assert.deepEqual(template.sections[0].fields.map(field => field.maxSeconds), [50, 120, 90, 300]);
+  assert.equal(template.version, 2);
+  assert.deepEqual(template.sections.map(section => section.fields.some(field => field.id === 'ready-button')), [false, true, false, false]);
+  assert.equal(template.sections[1].fields[template.sections[1].fields.length - 1].label, 'Botão pronto');
   assert.deepEqual(template.otherFields.map(field => field.label), ['Venda do Atual', 'G.P.', 'G.A.']);
+});
+
+test('migra template antigo uma vez sem reaplicar o campo depois de uma remoção', () => {
+  const legacy = {
+    ...DEFAULT_REPORT_TEMPLATE,
+    version: 1,
+    sections: DEFAULT_REPORT_TEMPLATE.sections.map(section => ({
+      ...section,
+      fields: section.fields.filter(field => field.id !== 'ready-button')
+    }))
+  };
+  const migrated = normalizeReportTemplate(legacy);
+  assert.equal(migrated.version, 2);
+  assert.equal(migrated.sections.find(section => section.id === 'day').fields.some(field => field.id === 'ready-button'), true);
+  const edited = normalizeReportTemplate({
+    ...migrated,
+    sections: migrated.sections.map(section => section.id === 'day'
+      ? { ...section, fields: section.fields.filter(field => field.id !== 'ready-button') }
+      : section)
+  });
+  assert.equal(edited.sections.find(section => section.id === 'day').fields.some(field => field.id === 'ready-button'), false);
 });
 
 test('tempos vazios continuam como Sem acesso e o mês vazio é omitido', () => {
@@ -76,13 +101,42 @@ test('interpreta Delivery em segundos, m:ss, m:ss com sufixo ou XmYs', () => {
   assert.equal(parseReportTimeSeconds('4:18'), 258);
 });
 
+test('classifica Botão pronto a partir de 90% e valida a porcentagem', () => {
+  const readyButton = DEFAULT_REPORT_TEMPLATE.sections[1].fields.find(field => field.id === 'ready-button');
+  assert.equal(parseReportPercentage('90%'), 90);
+  assert.equal(parseReportPercentage('89,5%'), 89.5);
+  assert.equal(classifyReportMetric(readyButton, '89'), 'fail');
+  assert.equal(classifyReportMetric(readyButton, '89%'), 'fail');
+  assert.equal(classifyReportMetric(readyButton, '90'), 'pass');
+  assert.equal(classifyReportMetric(readyButton, '90%'), 'pass');
+  assert.equal(classifyReportMetric(readyButton, '100%'), 'pass');
+  for (const value of ['101%', '-1%', 'texto']) {
+    assert.equal(classifyReportMetric(readyButton, value), 'invalid', value);
+  }
+});
+
+test('inclui Botão pronto apenas no acumulado do dia', () => {
+  const text = buildReportText(DEFAULT_REPORT_TEMPLATE, {
+    values: { 'day:ready-button': '100%' }
+  });
+  const daySection = text.split('*Tempos acumulados do dia*')[1].split('*Tempos acumulados do plantão*')[0];
+  assert.match(daySection, /Botão pronto: 100%✅/);
+  const failedText = buildReportText(DEFAULT_REPORT_TEMPLATE, {
+    values: { 'day:ready-button': '89' }
+  });
+  assert.match(failedText, /Botão pronto: 89%❌/);
+  assert.doesNotMatch(text.split('*Tempos acumulados do dia*')[0], /Botão pronto/);
+  assert.doesNotMatch(text.split('*Tempos acumulados do plantão*')[1], /Botão pronto/);
+});
+
 test('marca formato inválido e impede cópia enquanto a seção está incluída', () => {
   const template = normalizeReportTemplate(DEFAULT_REPORT_TEMPLATE);
-  const draft = { values: { 'last-hour:mfy': 'cinquenta' } };
+  const draft = { values: { 'day:ready-button': '101%' } };
   assert.equal(classifyReportMetric(template.sections[0].fields[0], 'cinquenta'), 'invalid');
+  assert.equal(classifyReportMetric(template.sections[1].fields.find(field => field.id === 'ready-button'), '101%'), 'invalid');
   assert.equal(hasInvalidReportMetrics(template, draft), true);
   assert.equal(hasInvalidReportMetrics(template, {
-    ...draft, includeSections: { 'last-hour': false }
+    ...draft, includeSections: { day: false }
   }), false);
 });
 
