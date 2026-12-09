@@ -1,7 +1,8 @@
 import { openDatabase, getAll, getOne, saveOne, deleteOne, seedIfEmpty, exportBackup, importBackup } from './db.js';
 import { DEFAULT_LAUNCH_CONFIG, DEFAULT_ROUTE_CATEGORIES, ROUTE_SEED, TASK_CATEGORIES, TASK_SEED } from './data.js';
-import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption, DEFAULT_REPORT_TEMPLATE, normalizeReportTemplate, buildReportText, classifyReportMetric, hasInvalidReportMetrics } from './model.js';
+import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, matchesSearch, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption, DEFAULT_REPORT_TEMPLATE, normalizeReportTemplate, buildReportText, classifyReportMetric, hasInvalidReportMetrics } from './model.js';
 import { shareFiles, downloadFile } from './photos.js';
+import { normalizeTheme, nextTheme, themeLabel } from './theme.js';
 
 const ACTIVE_KEY = 'plano-cozinha-active-shift';
 const ALL_AREAS = '__all__';
@@ -11,10 +12,12 @@ let db;
 let activeShift = null;
 let currentView = 'shift';
 let routeFilter = 'Cozinha';
+let routeSearch = '';
 let routeCategories = [...DEFAULT_ROUTE_CATEGORIES];
 let launchConfig = null;
 let activeLaunchCategory = 'waste-incomplete';
 let taskFilter = 'Cozinha';
+let taskSearch = '';
 let toastTimer;
 let projectionEditing = false;
 let reportTemplate = null;
@@ -27,6 +30,7 @@ const routePhotoQueue = new Map();
 const taskPhotoQueue = new Map();
 const wastePhotoQueue = new Map();
 let photoCaptionTemplates = {};
+let themePreference = 'system';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const shiftTypeLabel = type => type === 'day' ? 'Diurno' : 'Noturno';
@@ -37,6 +41,35 @@ function showToast(message) {
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3000);
+}
+
+function applyTheme() {
+  document.documentElement.dataset.theme = themePreference;
+  document.documentElement.style.colorScheme = themePreference === 'system' ? 'light dark' : themePreference;
+  const button = document.querySelector('#themeToggle');
+  if (!button) return;
+  const label = `Tema: ${themeLabel(themePreference)}`;
+  button.title = label;
+  button.setAttribute('aria-label', `${label}. Toque para alternar.`);
+}
+
+async function loadTheme() {
+  const setting = await getOne(db, 'settings', 'theme');
+  themePreference = normalizeTheme(setting?.value);
+  applyTheme();
+}
+
+function bindThemeToggle() {
+  const button = document.querySelector('#themeToggle');
+  if (!button || button.dataset.bound) return;
+  button.dataset.bound = 'true';
+  button.addEventListener('click', async () => {
+    themePreference = nextTheme(themePreference);
+    applyTheme();
+    await saveOne(db, 'settings', { id: 'theme', value: themePreference });
+    showToast(`Tema ${themeLabel(themePreference).toLowerCase()} ativado.`);
+  });
+  applyTheme();
 }
 
 async function saveShift(patch = {}) {
@@ -595,7 +628,7 @@ async function renderShift() {
   const tasks = (await getAll(db, 'tasks')).filter(task => task.active !== false);
   const taskDone = tasks.filter(task => Number(activeShift.taskProgress?.[task.id]?.count) > 0).length;
   const launchCount = (activeShift.launches || []).length + (activeShift.waste || []).length + (activeShift.breaks || []).length;
-  main.innerHTML = `<section class="card shift-card"><div><strong>${esc(activeShift.title)}</strong><span>${shiftTypeLabel(activeShift.type)}</span></div><div class="action-row"><button type="button" class="secondary small-button" data-action="new-shift">Novo plantão</button><button type="button" class="quiet small-button" data-action="finish-shift">Encerrar</button></div></section>${projectionFormMarkup(activeShift.projection)}${quickLinksMarkup({ routeDone, routeTotal: kitchenRoutes.length, taskDone, taskTotal: tasks.length, launchCount })}`;
+  main.innerHTML = `<section class="card shift-card"><div><strong>${esc(activeShift.title)}</strong><span>${shiftTypeLabel(activeShift.type)}</span></div><div class="action-row quick-actions"><button type="button" class="primary small-button" data-view="routes">Abrir rotas</button><button type="button" class="secondary small-button" data-view="tasks">Ver tarefas</button><button type="button" class="secondary small-button" data-view="launches">Lançar agora</button><button type="button" class="quiet small-button" data-action="new-shift">Novo plantão</button><button type="button" class="quiet small-button" data-action="finish-shift">Encerrar</button></div></section>${projectionFormMarkup(activeShift.projection)}${quickLinksMarkup({ routeDone, routeTotal: kitchenRoutes.length, taskDone, taskTotal: tasks.length, launchCount })}`;
   bindProjectionForm();
   bindShiftActions();
   bindViewButtons();
@@ -990,7 +1023,7 @@ async function renderRoutes() {
   }
   await loadCategories();
   const allRoutes = (await getAll(db, 'routes')).map(normalizeRouteItem);
-  const visible = filterRouteItems(allRoutes, routeFilter);
+  const visible = filterRouteItems(allRoutes, routeFilter).filter(item => matchesSearch(`${item.name} ${item.locationDetail || ''} ${item.note || ''}`, routeSearch));
   let runs = [];
   let currentRun = null;
   if (routeFilter !== ALL_AREAS) {
@@ -1014,13 +1047,14 @@ async function renderRoutes() {
       const index = visible.findIndex(route => route.id === item.id);
       const checked = currentRun?.checks?.[item.id]?.checked === true;
       const details = item.locationDetail || '';
-      return `<article class="route-card ${checked ? 'completed' : ''}"><div class="route-item-top"><label class="route-toggle"><input type="checkbox" data-route-check="${esc(item.id)}" ${checked ? 'checked' : ''} ${routeFilter === ALL_AREAS ? 'disabled' : ''}><span class="checkmark" aria-hidden="true"></span></label><div class="route-title"><strong>${esc(item.name)}</strong>${details ? `<small>${esc(details)}</small>` : ''}</div></div>
+      return `<article class="route-card ${checked ? 'completed' : ''}" data-route-card data-search-text="${esc(`${item.name} ${details} ${item.note || ''}`)}"><div class="route-item-top"><label class="route-toggle"><input type="checkbox" data-route-check="${esc(item.id)}" ${checked ? 'checked' : ''} ${routeFilter === ALL_AREAS ? 'disabled' : ''}><span class="checkmark" aria-hidden="true"></span></label><div class="route-title"><strong>${esc(item.name)}</strong>${details ? `<small>${esc(details)}</small>` : ''}</div></div>
         ${queuedPhotosMarkup(routePhotoQueue, item.id, 'route')}
         <div class="route-actions"><button type="button" class="quiet small-button" data-route-edit="${esc(item.id)}">Editar</button><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-route-photo="${esc(item.id)}"></label><button type="button" class="icon-button" data-route-up="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-route-down="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para baixo" ${index === visible.length - 1 ? 'disabled' : ''}>↓</button></div></article>`;
     }).join('');
     return `<section class="route-area-group"><h2>${esc(area)}</h2><div class="route-area-items">${cards}</div></section>`;
   }).join('');
-  main.innerHTML = `${pageHeading('Quadro de Validade')}${filters}${runControls}<div class="route-share-row">${shareButton}</div>${captionEditor}${categoryManagerMarkup()}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><details id="routeEditor" class="card editor-card"><summary>Adicionar itens</summary>${routeFormMarkup()}</details>`;
+  const search = `<label class="search-field"><span>Buscar nesta rota</span><input id="routeSearch" type="search" inputmode="search" placeholder="Nome, local ou observação" value="${esc(routeSearch)}"></label>`;
+  main.innerHTML = `${pageHeading('Quadro de Validade')}${filters}${search}${runControls}<div class="route-share-row">${shareButton}</div>${captionEditor}${categoryManagerMarkup()}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><details id="routeEditor" class="card editor-card"><summary>Adicionar itens</summary>${routeFormMarkup()}</details>`;
   bindDynamicNameRows(document.querySelector('[data-route-name-list]'), routeBatchNameRow);
   bindViewButtons();
   bindPhotoCaptionEditors();
@@ -1028,6 +1062,10 @@ async function renderRoutes() {
     routeFilter = button.dataset.routeFilter;
     renderRoutes();
   }));
+  document.querySelector('#routeSearch')?.addEventListener('input', event => {
+    routeSearch = event.target.value;
+    document.querySelectorAll('[data-route-card]').forEach(card => { card.hidden = !matchesSearch(card.dataset.searchText, routeSearch); });
+  });
   document.querySelector('#routeRunSelect')?.addEventListener('change', async event => {
     await saveShift({ routeRunSelection: { ...(activeShift.routeRunSelection || {}), [routeFilter]: event.target.value } });
     renderRoutes();
@@ -1043,7 +1081,8 @@ async function renderRoutes() {
     const checks = { ...(currentRun.checks || {}), [input.dataset.routeCheck]: { checked: input.checked, status: input.checked ? 'ok' : 'pending', updatedAt: new Date().toISOString() } };
     const routeRuns = (activeShift.routeRuns || []).map(run => run.id === currentRun.id ? { ...run, checks } : run);
     await saveShift({ routeRuns });
-    renderRoutes();
+    input.closest('.route-card')?.classList.toggle('completed', input.checked);
+    showToast(input.checked ? 'Rota concluída.' : 'Rota reaberta.');
   }));
   document.querySelectorAll('[data-route-photo]').forEach(input => input.addEventListener('change', () => {
     appendPhotos(routePhotoQueue, input.dataset.routePhoto, input.files);
@@ -1170,26 +1209,31 @@ async function renderTasks() {
     return;
   }
   const allTasks = (await getAll(db, 'tasks')).filter(task => task.active !== false).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.title).localeCompare(String(b.title), 'pt-BR'));
-  const tasks = allTasks.filter(task => taskFilter === 'all' || normalizeTaskCategory(task) === taskFilter);
+  const tasks = allTasks.filter(task => (taskFilter === 'all' || normalizeTaskCategory(task) === taskFilter) && matchesSearch(`${task.title} ${task.note || ''}`, taskSearch));
   const progress = activeShift.taskProgress || {};
   const categories = taskFilter === 'all' ? TASK_CATEGORIES.filter(category => tasks.some(task => normalizeTaskCategory(task) === category)) : [taskFilter];
   const groups = categories.map(category => {
     const categoryTasks = tasks.filter(task => normalizeTaskCategory(task) === category);
     const cards = categoryTasks.map(task => {
       const done = Number(progress[task.id]?.count) > 0;
-      return `<article class="task-card ${done ? 'completed' : ''}" data-task-card="${esc(task.id)}"><div class="task-card-header"><label class="task-check-row"><input class="task-checkbox" type="checkbox" data-task-check="${esc(task.id)}" ${done ? 'checked' : ''}><span class="checkmark" aria-hidden="true"></span><strong>${esc(task.title)}</strong></label><button type="button" class="task-drag-handle" data-task-drag aria-label="Arrastar ${esc(task.title)} para ordenar">↕</button></div>
+      return `<article class="task-card ${done ? 'completed' : ''}" data-task-card="${esc(task.id)}" data-search-text="${esc(`${task.title} ${task.note || ''}`)}"><div class="task-card-header"><label class="task-check-row"><input class="task-checkbox" type="checkbox" data-task-check="${esc(task.id)}" ${done ? 'checked' : ''}><span class="checkmark" aria-hidden="true"></span><strong>${esc(task.title)}</strong></label><button type="button" class="task-drag-handle" data-task-drag aria-label="Arrastar ${esc(task.title)} para ordenar">↕</button></div>
         ${task.note ? `<p class="task-note">${esc(task.note)}</p>${isCopyableTaskNote(task) ? `<div class="task-note-actions"><button type="button" class="secondary small-button copy-note-button" data-task-copy="${esc(task.id)}">Copiar observação</button></div>` : ''}` : ''}${queuedPhotosMarkup(taskPhotoQueue, task.id, 'task')}${taskPhotoQueue.get(task.id)?.length ? photoCaptionMarkup(`task:${task.id}`, `Tarefa ${task.title}✅`) : ''}
         <div class="task-actions"><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-task-photo="${esc(task.id)}"></label>${taskPhotoShareButton(task.id)}<button type="button" class="quiet small-button" data-task-edit="${esc(task.id)}">Editar</button><button type="button" class="danger small-button" data-task-delete="${esc(task.id)}">Remover</button></div></article>`;
     }).join('');
     return `<section class="task-category-group"><h2>${esc(category)}</h2><div class="task-category-list" data-task-category-list data-task-group="${esc(category)}">${cards}</div></section>`;
   }).join('');
   const filters = `<div class="task-filter" aria-label="Filtrar tarefas">${['all', ...TASK_CATEGORIES].map(category => `<button type="button" data-task-filter="${esc(category)}" class="${taskFilter === category ? 'selected' : ''}" aria-pressed="${taskFilter === category}">${category === 'all' ? 'Todas' : esc(category)}</button>`).join('')}</div>`;
-  main.innerHTML = `${pageHeading('Tarefas')}${filters}<p class="drag-hint">Segure a alça ↕ e arraste para reordenar dentro da categoria.</p><div class="task-list">${groups || '<div class="empty">Nenhuma tarefa nesta categoria.</div>'}</div><details id="taskEditor" class="card editor-card"><summary>Adicionar tarefa</summary>${taskFormMarkup()}</details>`;
+  const search = `<label class="search-field"><span>Buscar tarefas</span><input id="taskSearch" type="search" inputmode="search" placeholder="Nome ou observação" value="${esc(taskSearch)}"></label>`;
+  main.innerHTML = `${pageHeading('Tarefas')}${filters}${search}<p class="drag-hint">Segure a alça ↕ e arraste para reordenar dentro da categoria.</p><div class="task-list">${groups || '<div class="empty">Nenhuma tarefa nesta categoria.</div>'}</div><details id="taskEditor" class="card editor-card"><summary>Adicionar tarefa</summary>${taskFormMarkup()}</details>`;
   bindDynamicNameRows(document.querySelector('[data-mission-name-list]'), missionBatchRowMarkup);
   document.querySelectorAll('[data-task-category-list]').forEach(list => bindTaskReordering(list));
   document.querySelector('#taskForm').addEventListener('submit', addTask);
   document.querySelectorAll('[data-task-filter]').forEach(button => button.addEventListener('click', () => { taskFilter = button.dataset.taskFilter; renderTasks(); }));
-  document.querySelectorAll('[data-task-check]').forEach(input => input.addEventListener('change', () => setTaskDone(input.dataset.taskCheck, input.checked)));
+  document.querySelector('#taskSearch')?.addEventListener('input', event => {
+    taskSearch = event.target.value;
+    document.querySelectorAll('[data-task-card]').forEach(card => { card.hidden = !matchesSearch(card.dataset.searchText, taskSearch); });
+  });
+  document.querySelectorAll('[data-task-check]').forEach(input => input.addEventListener('change', () => setTaskDone(input.dataset.taskCheck, input.checked, input)));
   document.querySelectorAll('[data-task-photo]').forEach(input => input.addEventListener('change', () => {
     appendPhotos(taskPhotoQueue, input.dataset.taskPhoto, input.files);
     input.value = '';
@@ -1202,12 +1246,13 @@ async function renderTasks() {
   document.querySelectorAll('[data-task-delete]').forEach(button => button.addEventListener('click', () => removeTask(button.dataset.taskDelete)));
   document.querySelectorAll('[data-task-copy]').forEach(button => button.addEventListener('click', () => copyTaskNote(button.dataset.taskCopy)));
 }
-async function setTaskDone(id, checked) {
+async function setTaskDone(id, checked, input = null) {
   const taskProgress = { ...(activeShift.taskProgress || {}) };
   if (checked) taskProgress[id] = { count: 1, updatedAt: new Date().toISOString() };
   else delete taskProgress[id];
   await saveShift({ taskProgress });
-  renderTasks();
+  input?.closest('.task-card')?.classList.toggle('completed', checked);
+  showToast(checked ? 'Tarefa concluída.' : 'Tarefa reaberta.');
 }
 
 function bindTaskReordering(list) {
@@ -1420,9 +1465,11 @@ async function start() {
     await loadLaunchConfig();
     await loadPhotoCaptionTemplates();
     await loadReportTemplate();
+    await loadTheme();
     await loadActiveShift();
     document.querySelectorAll('.nav-button').forEach(button => button.addEventListener('click', () => navTo(button.dataset.view)));
     bindTopMenu();
+    bindThemeToggle();
     bindViewButtons();
     window.addEventListener('online', updateNetworkBadge);
     window.addEventListener('offline', updateNetworkBadge);

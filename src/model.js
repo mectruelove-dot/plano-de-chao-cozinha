@@ -36,6 +36,12 @@ export function normalizeTaskCategory(task = {}) {
   return TASK_CATEGORIES.includes(task.category) ? task.category : 'Cozinha';
 }
 
+export function matchesSearch(value, query) {
+  const normalize = input => String(input ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').trim();
+  const needle = normalize(query);
+  return !needle || normalize(value).includes(needle);
+}
+
 export function isCopyableTaskNote(task = {}) {
   return Boolean(task && typeof task === 'object' && task.copyableNote === true && String(task.note || '').trim());
 }
