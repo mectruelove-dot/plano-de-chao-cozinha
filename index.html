@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#8b1e2d">
+  <meta name="theme-color" content="#a51f30">
   <meta name="description" content="Organizador pessoal de plantões.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -17,15 +17,26 @@
   <div class="app-shell">
     <header class="topbar">
       <div class="brand"><span class="brand-mark" aria-hidden="true">P</span><strong>Plano de Chão</strong></div>
-      <span id="networkBadge" class="network-badge" aria-live="polite"></span>
+      <div class="topbar-actions">
+        <span id="networkBadge" class="network-badge" aria-live="polite"></span>
+        <button id="topMenuToggle" class="icon-button top-menu-toggle" type="button" aria-label="Abrir menu de navegação" aria-haspopup="true" aria-expanded="false" aria-controls="topMenu">⋮</button>
+        <nav id="topMenu" class="top-menu" aria-label="Mais telas" hidden>
+          <button type="button" data-view="shift">Plantão</button>
+          <button type="button" data-view="kitchen">Operação</button>
+          <button type="button" data-view="routes">Rotas</button>
+          <button type="button" data-view="launches">Lançamentos</button>
+          <button type="button" data-view="tasks">Tarefas</button>
+          <button type="button" data-view="history">Histórico</button>
+        </nav>
+      </div>
     </header>
     <main id="appMain" class="app-main" tabindex="-1" aria-live="polite"></main>
     <nav class="bottom-nav" aria-label="Navegação principal">
       <button type="button" data-view="shift" class="nav-button active"><span aria-hidden="true">◷</span><small>Plantão</small></button>
       <button type="button" data-view="kitchen" class="nav-button"><span aria-hidden="true">▦</span><small>Operação</small></button>
+      <button type="button" data-view="launches" class="nav-button"><span aria-hidden="true">＋</span><small>Lançamentos</small></button>
       <button type="button" data-view="routes" class="nav-button"><span aria-hidden="true">✓</span><small>Rotas</small></button>
       <button type="button" data-view="tasks" class="nav-button"><span aria-hidden="true">☷</span><small>Tarefas</small></button>
-      <button type="button" data-view="history" class="nav-button"><span aria-hidden="true">▤</span><small>Histórico</small></button>
     </nav>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

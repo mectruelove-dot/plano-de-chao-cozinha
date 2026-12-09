@@ -1,5 +1,20 @@
 export const DEFAULT_ROUTE_CATEGORIES = ['Cozinha', 'Balcão', 'Rota de Validade', 'Drive-Thru', 'Delivery'];
 
+export const TASK_CATEGORIES = ['SMP', 'Cozinha', 'Balcão', 'Drive-Thru', 'Delivery'];
+
+export const DEFAULT_LAUNCH_CONFIG = {
+  categories: [
+    { id: 'waste-incomplete', name: 'Desperdício Incompleto', kind: 'waste', supportsPhotos: true, active: true, order: 10 },
+    { id: 'waste-complete', name: 'Desperdício Completo', kind: 'waste', supportsPhotos: true, active: true, order: 20 },
+    { id: 'breaks', name: 'Breaks', kind: 'breaks', supportsPhotos: false, active: true, order: 30 }
+  ],
+  presets: {
+    'waste-incomplete': [],
+    'waste-complete': [],
+    breaks: ['Big Mac', 'Batata M', 'Colosso', 'Refri', 'Cheddar']
+  }
+};
+
 export const ROUTE_SEED = [
   { id: 'k-condimentos', name: 'Tabela de validade de condimentos', location: 'Cozinha', areas: ['Cozinha'], order: 10, note: '' },
   { id: 'k-molhos', name: 'Tabela de validade de molhos — lados 1 e 2', location: 'Cozinha', areas: ['Cozinha'], order: 20, note: 'Conferir os dois lados.' },

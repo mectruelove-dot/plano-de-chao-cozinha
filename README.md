@@ -5,11 +5,12 @@ PWA mobile-first, sem backend, para organizar plantões locais no celular. Não 
 ## Recursos
 
 - Plantões Diurno/Noturno por data, com histórico e projeções de pico por faixa horária (`00 - 01` até `23 - 00`), GC's, produtos e pessoas. Depois de salvar, o resumo fica somente para leitura; **Editar** reabre os campos.
-- A tela principal de trabalho chama-se **Operação** e reúne indicadores, Desperdício e Breaks.
+- A tela **Operação** reúne indicadores e atalhos para Rotas, Tarefas, Histórico e Lançamentos. A navegação superior complementar e a barra inferior permanecem disponíveis.
 - Rotas por área/local editáveis; cada item permanece distinto, pode pertencer a mais de uma área e pode ser ordenado. O cadastro aceita vários itens por vez, com a área compartilhada pré-selecionada conforme o filtro atual (Cozinha por padrão).
 - Rodadas de rota independentes, numeradas e salvas com os checks no plantão.
-- Missões persistentes entre plantões até remoção, com conclusão registrada por plantão. É possível adicionar várias missões de uma vez, incluir observação por missão e reordená-las arrastando a alça.
-- Lançamentos de Desperdício e Breaks com vários produtos e quantidades por envio, horário e histórico agrupado por plantão; lançamentos antigos continuam visíveis sem atribuir horário retroativamente.
+- Tarefas persistentes entre plantões até remoção, com filtros SMP, Cozinha, Balcão, Drive-Thru e Delivery e conclusão registrada por plantão. É possível adicionar várias tarefas de uma vez, atribuir categoria, incluir observação e reordená-las arrastando a alça.
+- Observações podem ser marcadas como copiáveis; o botão copia o texto integral, inclusive quebras de linha, para colagem manual. Nada é enviado automaticamente.
+- Lançamentos configuráveis de Desperdício Incompleto, Desperdício Completo e Breaks, com vários produtos e quantidades por lote, presets editáveis, confirmação manual “Já lancei no dashboard” e histórico por plantão. Lotes antigos continuam visíveis sem classificação ou horário inventado.
 - Captura ou seleção de fotos do desperdício e compartilhamento manual. A fila temporária é separada por plantão; nada é enviado automaticamente.
 - Backup JSON e importação de backups v1/v2 sem sobrescrever registros locais que não constem no arquivo.
 

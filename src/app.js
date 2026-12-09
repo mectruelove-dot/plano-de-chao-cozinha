@@ -1,6 +1,6 @@
 import { openDatabase, getAll, getOne, saveOne, deleteOne, seedIfEmpty, exportBackup, importBackup } from './db.js';
-import { DEFAULT_ROUTE_CATEGORIES, ROUTE_SEED, TASK_SEED } from './data.js';
-import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, normalizeRouteItem, createLaunchBatch, normalizeLaunchHistory } from './model.js';
+import { DEFAULT_LAUNCH_CONFIG, DEFAULT_ROUTE_CATEGORIES, ROUTE_SEED, TASK_CATEGORIES, TASK_SEED } from './data.js';
+import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, isCopyableTaskNote } from './model.js';
 import { shareFiles, downloadFile } from './photos.js';
 
 const ACTIVE_KEY = 'plano-cozinha-active-shift';
@@ -12,6 +12,9 @@ let activeShift = null;
 let currentView = 'shift';
 let routeFilter = 'Cozinha';
 let routeCategories = [...DEFAULT_ROUTE_CATEGORIES];
+let launchConfig = null;
+let activeLaunchCategory = 'waste-incomplete';
+let taskFilter = 'Cozinha';
 let toastTimer;
 let projectionEditing = false;
 const routePhotoQueue = new Map();
@@ -53,12 +56,58 @@ async function saveCategories(next) {
   await saveOne(db, 'settings', { id: 'route-categories', value: routeCategories });
 }
 
+async function loadLaunchConfig() {
+  const setting = await getOne(db, 'settings', 'launch-config');
+  launchConfig = normalizeLaunchConfig(setting?.value, DEFAULT_LAUNCH_CONFIG);
+  if (!setting) await saveOne(db, 'settings', { id: 'launch-config', value: launchConfig });
+  const active = launchConfig.categories.find(category => category.id === activeLaunchCategory && category.active);
+  if (!active) activeLaunchCategory = launchConfig.categories.find(category => category.active)?.id || launchConfig.categories[0]?.id || '';
+}
+
+async function saveLaunchConfig(next) {
+  launchConfig = normalizeLaunchConfig(next, DEFAULT_LAUNCH_CONFIG);
+  await saveOne(db, 'settings', { id: 'launch-config', value: launchConfig });
+}
+
+function launchCategory(id = activeLaunchCategory) {
+  return launchConfig?.categories.find(category => category.id === id) || null;
+}
+
 function pageHeading(title) {
   return `<h1 class="page-title">${esc(title)}</h1>`;
 }
 
+function quickLinksMarkup() {
+  return `<section class="card shortcut-card"><h2>Acesso rápido</h2><div class="shortcut-list"><button type="button" class="secondary" data-view="kitchen">Operação</button><button type="button" class="secondary" data-view="routes">Rotas</button><button type="button" class="secondary" data-view="launches">Lançamentos</button><button type="button" class="secondary" data-view="tasks">Tarefas</button><button type="button" class="quiet" data-view="history">Histórico</button></div></section>`;
+}
+
+function closeTopMenu() {
+  const menu = document.querySelector('#topMenu');
+  const toggle = document.querySelector('#topMenuToggle');
+  if (menu) menu.hidden = true;
+  toggle?.setAttribute('aria-expanded', 'false');
+}
+
+function bindTopMenu() {
+  const menu = document.querySelector('#topMenu');
+  const toggle = document.querySelector('#topMenuToggle');
+  if (!menu || !toggle || toggle.dataset.bound) return;
+  toggle.dataset.bound = 'true';
+  toggle.addEventListener('click', () => {
+    menu.hidden = !menu.hidden;
+    toggle.setAttribute('aria-expanded', String(!menu.hidden));
+  });
+  document.addEventListener('click', event => {
+    if (!event.target.closest('.topbar-actions')) closeTopMenu();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') closeTopMenu();
+  });
+}
+
 function navTo(view) {
   currentView = view;
+  closeTopMenu();
   document.querySelectorAll('.nav-button').forEach(button => button.classList.toggle('active', button.dataset.view === view));
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -66,7 +115,8 @@ function navTo(view) {
 
 function bindViewButtons() {
   document.querySelectorAll('[data-view]').forEach(button => {
-    if (button.classList.contains('nav-button')) return;
+    if (button.classList.contains('nav-button') || button.dataset.boundView) return;
+    button.dataset.boundView = 'true';
     button.addEventListener('click', () => navTo(button.dataset.view));
   });
 }
@@ -113,7 +163,8 @@ function projectionFormMarkup(projection = {}) {
   return `<form id="projectionForm" class="card projection-form">
     <h2>Horário Pico</h2>
     <div class="field"><label for="peakRange">Hora</label><select id="peakRange" name="peakRange"><option value="">Selecione</option>${options}</select></div>
-    <div class="grid-2"><div class="field"><label for="projectedGcs">GC's Projetados</label><input id="projectedGcs" name="gcs" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.gcs)}"></div><div class="field"><label for="projectedProducts">Produtos Projetados</label><input id="projectedProducts" name="products" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.products)}"></div></div>
+    <div class="field"><label for="projectedGcs">GC's Projetados</label><input id="projectedGcs" name="gcs" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.gcs)}"></div>
+    <div class="field"><label for="projectedProducts">Produtos Projetados</label><input id="projectedProducts" name="products" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.products)}"></div>
     <div class="field"><label for="projectedPeople">Pessoas</label><input id="projectedPeople" name="people" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.people)}"></div>
     <div class="projection-actions"><button class="primary" type="submit">Salvar</button>${isSaved ? '<button type="button" id="cancelProjectionEdit" class="quiet">Cancelar</button>' : ''}</div>
   </form>`;
@@ -154,6 +205,7 @@ function render() {
   document.querySelectorAll('.nav-button').forEach(button => button.classList.toggle('active', button.dataset.view === currentView));
   if (currentView === 'shift') renderShift();
   else if (currentView === 'kitchen') renderOperation();
+  else if (currentView === 'launches') renderLaunches();
   else if (currentView === 'routes') renderRoutes();
   else if (currentView === 'tasks') renderTasks();
   else renderHistory();
@@ -165,9 +217,10 @@ function renderShift() {
     document.querySelector('#newShiftForm').addEventListener('submit', createShiftFromForm);
     return;
   }
-  main.innerHTML = `<section class="card shift-card"><div><strong>${esc(activeShift.title)}</strong><span>${shiftTypeLabel(activeShift.type)}</span></div><div class="action-row"><button type="button" class="secondary small-button" data-action="new-shift">Novo plantão</button><button type="button" class="quiet small-button" data-action="finish-shift">Encerrar</button></div></section>${projectionFormMarkup(activeShift.projection)}`;
+  main.innerHTML = `<section class="card shift-card"><div><strong>${esc(activeShift.title)}</strong><span>${shiftTypeLabel(activeShift.type)}</span></div><div class="action-row"><button type="button" class="secondary small-button" data-action="new-shift">Novo plantão</button><button type="button" class="quiet small-button" data-action="finish-shift">Encerrar</button></div></section>${projectionFormMarkup(activeShift.projection)}${quickLinksMarkup()}`;
   bindProjectionForm();
   bindShiftActions();
+  bindViewButtons();
 }
 
 function bindShiftActions() {
@@ -198,22 +251,46 @@ async function createShiftFromForm(event) {
   render();
 }
 
-function launchRowMarkup(kind, index) {
-  const id = `launch-${kind}-product-${index + 1}`;
-  return `<div class="launch-row" data-launch-row><div class="field launch-product-field"><label for="${id}">Produto ${index + 1}</label><input id="${id}" name="product" data-launch-name placeholder="Nome do produto"></div><div class="qty-stepper"><button type="button" class="icon-button" data-qty-step="-1" aria-label="Diminuir quantidade do produto ${index + 1}">−</button><label><span>Qtd.</span><input name="quantity" type="number" min="0" step="any" inputmode="decimal" value="0" aria-label="Quantidade do produto ${index + 1}"></label><button type="button" class="icon-button" data-qty-step="1" aria-label="Aumentar quantidade do produto ${index + 1}">+</button></div></div>`;
+function launchRowMarkup(category, index) {
+  const id = `launch-product-${index + 1}`;
+  const presets = launchConfig.presets[category.id] || [];
+  const options = presets.map(item => `<option value="${esc(item)}">${esc(item)}</option>`).join('');
+  return `<div class="launch-row" data-launch-row><div class="field launch-product-field"><label for="${id}">Produto ${index + 1}</label><select data-launch-preset aria-label="Escolher opção pré-salva"><option value="">Escolher pré-salvo (opcional)</option>${options}</select><input id="${id}" name="product" data-launch-name placeholder="Digite o produto"></div><div class="qty-stepper"><button type="button" class="icon-button" data-qty-step="-1" aria-label="Diminuir quantidade do produto ${index + 1}">−</button><label><span>Qtd.</span><input name="quantity" type="number" min="0" step="any" inputmode="decimal" value="0" aria-label="Quantidade do produto ${index + 1}"></label><button type="button" class="icon-button" data-qty-step="1" aria-label="Aumentar quantidade do produto ${index + 1}">+</button></div></div>`;
 }
 
-function launchHistoryMarkup(kind) {
-  const batches = normalizeLaunchHistory(activeShift?.[kind] || []);
+function launchBatchMarkup(batch, legacyKey = '') {
+  const posted = batch.dashboardLaunched === true || Boolean(legacyKey && activeShift.legacyLaunchStatus?.[legacyKey]);
+  const check = legacyKey
+    ? `<label class="launch-posted"><input type="checkbox" data-legacy-launch-posted="${esc(legacyKey)}" ${posted ? 'checked' : ''}>Já lancei no dashboard</label>`
+    : `<label class="launch-posted"><input type="checkbox" data-batch-posted="${esc(batch.id)}" ${posted ? 'checked' : ''}>Já lancei no dashboard</label>`;
+  return `<article class="launch-batch ${posted ? 'posted' : ''}"><strong>${batch.createdAt ? `Lançado às ${esc(shortTimeLabel(batch.createdAt))}` : 'Registro antigo — horário não salvo'}</strong><div class="launch-batch-items">${batch.items.map(item => `<div class="row"><span>${esc(item.product)}</span><span>Qtd. ${esc(item.quantity)}</span></div>`).join('')}</div>${check}</article>`;
+}
+
+function launchHistoryMarkup(category) {
+  const batches = normalizeLaunchHistory((activeShift.launches || []).filter(batch => batch?.categoryId === category.id));
+  if (category.id === 'breaks') {
+    const oldBreaks = normalizeLaunchHistory(activeShift.breaks || []).map((batch, index) => ({ ...batch, id: `legacy-break-${batch.id}-${index}`, categoryId: 'breaks', categoryName: 'Breaks' }));
+    batches.unshift(...oldBreaks);
+  }
   if (!batches.length) return '<div class="empty launch-empty">Nenhum lançamento neste plantão.</div>';
-  return `<div class="launch-history"><h3>Histórico deste plantão</h3>${batches.map(batch => `<article class="launch-batch"><strong>${batch.createdAt ? `Lançado às ${esc(shortTimeLabel(batch.createdAt))}` : 'Registro antigo — horário não salvo'}</strong><div class="launch-batch-items">${batch.items.map(item => `<div class="row"><span>${esc(item.product)}</span><span>Qtd. ${esc(item.quantity)}</span></div>`).join('')}</div></article>`).join('')}</div>`;
+  return `<div class="launch-history"><h3>Histórico deste plantão</h3>${batches.map(batch => launchBatchMarkup(batch, batch.id.startsWith('legacy-break-') ? `breaks:${batch.id}` : '')).join('')}</div>`;
 }
 
-function launchFormMarkup(kind) {
-  const title = kind === 'waste' ? 'Desperdício' : 'Breaks';
-  const rows = Array.from({ length: 3 }, (_, index) => launchRowMarkup(kind, index)).join('');
-  const photos = kind === 'waste' ? `<div class="waste-photo-tools"><label class="secondary small-button photo-picker">Tirar foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-waste-photo></label><button type="button" id="shareWastePhotos" class="secondary small-button" ${wastePhotoQueue.get(activeShift.id)?.length ? '' : 'disabled'}>Enviar foto${wastePhotoQueue.get(activeShift.id)?.length ? ` (${wastePhotoQueue.get(activeShift.id).length})` : ''}</button></div>${queuedPhotosMarkup(wastePhotoQueue, activeShift.id, 'waste')}` : '';
-  return `<section class="card launch-card"><h2>${title}</h2><form id="${kind}Form" class="launch-form"><div class="launch-rows" data-launch-rows="${kind}">${rows}</div><button class="primary wide-button" type="submit">Lançar</button></form>${photos}${launchHistoryMarkup(kind)}</section>`;
+function legacyWasteHistoryMarkup() {
+  const batches = normalizeLaunchHistory(activeShift.waste || []);
+  if (!batches.length) return '';
+  return `<section class="card launch-card"><h2>Desperdício antigo — sem classificação</h2><p>Esses registros foram mantidos como estavam e não foram classificados como incompletos ou completos.</p><div class="launch-history">${batches.map(batch => launchBatchMarkup(batch, `waste:${batch.id}`)).join('')}</div></section>`;
+}
+
+function launchTabsMarkup() {
+  return `<div class="launch-tabs" aria-label="Tipo de lançamento">${launchConfig.categories.filter(category => category.active).map(category => `<button type="button" data-launch-category="${esc(category.id)}" class="${activeLaunchCategory === category.id ? 'selected' : ''}">${esc(category.name)}</button>`).join('')}</div>`;
+}
+
+function launchManagerMarkup(category) {
+  const categoryRows = launchConfig.categories.map((item, index) => `<div class="launch-manager-row"><span>${esc(item.name)}${item.active ? '' : ' · arquivado'}</span><div class="launch-manager-actions"><button type="button" class="icon-button" data-launch-move="${esc(item.id)}" data-delta="-1" aria-label="Mover ${esc(item.name)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-launch-move="${esc(item.id)}" data-delta="1" aria-label="Mover ${esc(item.name)} para baixo" ${index === launchConfig.categories.length - 1 ? 'disabled' : ''}>↓</button><button type="button" class="icon-button" data-launch-rename="${esc(item.id)}" aria-label="Renomear ${esc(item.name)}">✎</button><button type="button" class="icon-button" data-launch-toggle="${esc(item.id)}">${item.active ? '−' : '+'}</button></div></div>`).join('');
+  const presets = launchConfig.presets[category?.id] || [];
+  const presetRows = presets.map((item, index) => `<div class="row"><span>${esc(item)}</span><span class="launch-manager-actions"><button type="button" class="icon-button" data-preset-move="${index}" data-delta="-1" aria-label="Mover ${esc(item)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-preset-move="${index}" data-delta="1" aria-label="Mover ${esc(item)} para baixo" ${index === presets.length - 1 ? 'disabled' : ''}>↓</button><button type="button" class="icon-button" data-preset-rename="${index}" aria-label="Renomear ${esc(item)}">✎</button><button type="button" class="icon-button remove-category" data-preset-remove="${index}" aria-label="Remover ${esc(item)}">×</button></span></div>`).join('');
+  return `<details class="card category-manager"><summary>Gerenciar lançamentos e opções pré-salvas</summary><form id="launchCategoryForm" class="category-add"><input name="category" aria-label="Nova categoria de lançamento" placeholder="Nova categoria" required><button class="secondary small-button" type="submit">Adicionar</button></form><div class="launch-manager-list">${categoryRows}</div>${category ? `<h3 class="launch-preset-heading">Opções de ${esc(category.name)}</h3><form id="launchPresetForm" class="category-add"><input name="preset" aria-label="Nova opção pré-salva" placeholder="Produto pré-salvo" required><button class="secondary small-button" type="submit">Adicionar</button></form><div class="launch-presets">${presetRows || '<div class="meta">Nenhuma opção pré-salva neste tipo.</div>'}</div>` : ''}</details>`;
 }
 
 function bindDynamicNameRows(container, makeRow) {
@@ -225,14 +302,24 @@ function bindDynamicNameRows(container, makeRow) {
   });
 }
 
-function bindLaunchForm(kind) {
-  const form = document.querySelector(`#${kind}Form`);
+function bindLaunchForm(category) {
+  const form = document.querySelector('#launchForm');
   const rows = form?.querySelector('[data-launch-rows]');
-  if (!form || !rows) return;
+  if (!form || !rows || !category) return;
   rows.addEventListener('input', event => {
     const lastRow = rows.querySelector('[data-launch-row]:last-child');
     const lastName = lastRow?.querySelector('[data-launch-name]');
-    if (event.target === lastName && lastName.value.trim()) rows.insertAdjacentHTML('beforeend', launchRowMarkup(kind, rows.querySelectorAll('[data-launch-row]').length));
+    if (event.target === lastName && lastName.value.trim()) rows.insertAdjacentHTML('beforeend', launchRowMarkup(category, rows.querySelectorAll('[data-launch-row]').length));
+  });
+  rows.addEventListener('change', event => {
+    if (!event.target.matches('[data-launch-preset]')) return;
+    const select = event.target;
+    const input = select.closest('[data-launch-row]')?.querySelector('[data-launch-name]');
+    if (input && select.value) {
+      input.value = select.value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      select.value = '';
+    }
   });
   form.addEventListener('click', event => {
     const button = event.target.closest('[data-qty-step]');
@@ -249,12 +336,130 @@ function bindLaunchForm(kind) {
     })).filter(item => item.product);
     if (!entered.length) { showToast('Informe ao menos um produto.'); return; }
     if (entered.some(item => !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0)) { showToast('Informe uma quantidade maior que zero para cada produto.'); return; }
-    const batch = createLaunchBatch(entered, { id: makeLocalId(kind), createdAt: new Date().toISOString() });
-    const history = normalizeLaunchHistory(activeShift[kind] || []);
-    await saveShift({ [kind]: [...history, batch] });
-    showToast(`${kind === 'waste' ? 'Desperdício' : 'Breaks'} lançado.`);
-    renderOperation();
+    const batch = createLaunchBatch(entered, { id: makeLocalId('launch'), createdAt: new Date().toISOString(), categoryId: category.id, categoryName: category.name });
+    await saveShift({ launches: [...normalizeLaunchHistory(activeShift.launches || []), batch] });
+    showToast('Lançamento salvo no histórico. Marque quando entrar no dashboard.');
+    renderLaunches();
   });
+}
+
+async function addLaunchCategory(event) {
+  event.preventDefault();
+  const name = String(new FormData(event.currentTarget).get('category') || '').trim();
+  if (!name || launchConfig.categories.some(item => item.name.toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) { showToast('Essa categoria já existe ou está vazia.'); return; }
+  const id = makeLocalId('launch-category');
+  const order = Math.max(0, ...launchConfig.categories.map(item => Number(item.order) || 0)) + 10;
+  await saveLaunchConfig({ categories: [...launchConfig.categories, { id, name, kind: 'custom', supportsPhotos: false, active: true, order }], presets: { ...launchConfig.presets, [id]: [] } });
+  activeLaunchCategory = id;
+  renderLaunches();
+}
+
+async function renameLaunchCategory(id) {
+  const category = launchCategory(id);
+  if (!category) return;
+  const name = String(prompt('Novo nome da categoria:', category.name) || '').trim();
+  if (!name || name === category.name) return;
+  if (launchConfig.categories.some(item => item.id !== id && item.name.toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) { showToast('Esse nome já está em uso.'); return; }
+  await saveLaunchConfig({ ...launchConfig, categories: launchConfig.categories.map(item => item.id === id ? { ...item, name } : item) });
+  renderLaunches();
+}
+
+async function toggleLaunchCategory(id) {
+  const category = launchCategory(id);
+  if (!category) return;
+  const active = !category.active;
+  await saveLaunchConfig({ ...launchConfig, categories: launchConfig.categories.map(item => item.id === id ? { ...item, active } : item) });
+  if (!active && activeLaunchCategory === id) activeLaunchCategory = launchConfig.categories.find(item => item.active)?.id || '';
+  else if (active) activeLaunchCategory = id;
+  renderLaunches();
+}
+
+async function moveLaunchCategory(id, delta) {
+  const items = [...launchConfig.categories].sort((a, b) => a.order - b.order);
+  const index = items.findIndex(item => item.id === id);
+  const nextIndex = index + delta;
+  if (index < 0 || nextIndex < 0 || nextIndex >= items.length) return;
+  [items[index], items[nextIndex]] = [items[nextIndex], items[index]];
+  await saveLaunchConfig({ ...launchConfig, categories: items.map((item, i) => ({ ...item, order: (i + 1) * 10 })) });
+  renderLaunches();
+}
+
+async function addLaunchPreset(event) {
+  event.preventDefault();
+  const category = launchCategory();
+  if (!category) return;
+  const name = String(new FormData(event.currentTarget).get('preset') || '').trim();
+  const presets = [...(launchConfig.presets[category.id] || [])];
+  if (!name || presets.some(item => item.toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) { showToast('Essa opção já existe ou está vazia.'); return; }
+  presets.push(name);
+  await saveLaunchConfig({ ...launchConfig, presets: { ...launchConfig.presets, [category.id]: presets } });
+  renderLaunches();
+}
+
+async function editLaunchPreset(index, action, delta = 0) {
+  const category = launchCategory();
+  if (!category) return;
+  const presets = [...(launchConfig.presets[category.id] || [])];
+  if (index < 0 || index >= presets.length) return;
+  if (action === 'rename') {
+    const name = String(prompt('Novo nome da opção:', presets[index]) || '').trim();
+    if (!name) return;
+    presets[index] = name;
+  } else if (action === 'remove') {
+    if (!confirm(`Remover a opção pré-salva “${presets[index]}”?`)) return;
+    presets.splice(index, 1);
+  } else {
+    const target = index + delta;
+    if (target < 0 || target >= presets.length) return;
+    [presets[index], presets[target]] = [presets[target], presets[index]];
+  }
+  await saveLaunchConfig({ ...launchConfig, presets: { ...launchConfig.presets, [category.id]: presets } });
+  renderLaunches();
+}
+
+function bindLaunchManager() {
+  document.querySelector('#launchCategoryForm')?.addEventListener('submit', addLaunchCategory);
+  document.querySelector('#launchPresetForm')?.addEventListener('submit', addLaunchPreset);
+  document.querySelectorAll('[data-launch-rename]').forEach(button => button.addEventListener('click', () => renameLaunchCategory(button.dataset.launchRename)));
+  document.querySelectorAll('[data-launch-toggle]').forEach(button => button.addEventListener('click', () => toggleLaunchCategory(button.dataset.launchToggle)));
+  document.querySelectorAll('[data-launch-move]').forEach(button => button.addEventListener('click', () => moveLaunchCategory(button.dataset.launchMove, Number(button.dataset.delta))));
+  document.querySelectorAll('[data-preset-rename]').forEach(button => button.addEventListener('click', () => editLaunchPreset(Number(button.dataset.presetRename), 'rename')));
+  document.querySelectorAll('[data-preset-remove]').forEach(button => button.addEventListener('click', () => editLaunchPreset(Number(button.dataset.presetRemove), 'remove')));
+  document.querySelectorAll('[data-preset-move]').forEach(button => button.addEventListener('click', () => editLaunchPreset(Number(button.dataset.presetMove), 'move', Number(button.dataset.delta))));
+}
+
+async function renderLaunches() {
+  if (!activeShift) {
+    main.innerHTML = `${pageHeading('Lançamentos')}${noShiftCard()}`;
+    bindViewButtons();
+    return;
+  }
+  if (!launchConfig) await loadLaunchConfig();
+  const category = launchCategory();
+  const activeCategories = launchConfig.categories.filter(item => item.active);
+  const tabs = launchTabsMarkup();
+  const form = category?.active ? `<section class="card launch-card"><h2>${esc(category.name)}</h2><form id="launchForm" class="launch-form"><div class="launch-rows" data-launch-rows>${Array.from({ length: 3 }, (_, index) => launchRowMarkup(category, index)).join('')}</div><button class="primary wide-button" type="submit">Lançar</button></form>${category.supportsPhotos ? `<div class="waste-photo-tools"><label class="secondary small-button photo-picker">Tirar foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-waste-photo></label><button type="button" id="shareWastePhotos" class="secondary small-button" ${wastePhotoQueue.get(activeShift.id)?.length ? '' : 'disabled'}>Enviar foto${wastePhotoQueue.get(activeShift.id)?.length ? ` (${wastePhotoQueue.get(activeShift.id).length})` : ''}</button></div>${queuedPhotosMarkup(wastePhotoQueue, activeShift.id, 'waste')}` : ''}${launchHistoryMarkup(category)}</section>` : '<section class="card notice">Ative ou crie uma categoria para fazer lançamentos.</section>';
+  main.innerHTML = `${pageHeading('Lançamentos')}${tabs}${form}${category?.kind === 'waste' ? legacyWasteHistoryMarkup() : ''}${launchManagerMarkup(category)}${activeCategories.length ? '' : '<div class="empty">Não há tipos ativos. Reative um tipo no gerenciador.</div>'}`;
+  bindViewButtons();
+  if (category?.active) bindLaunchForm(category);
+  bindLaunchManager();
+  document.querySelectorAll('[data-launch-category]').forEach(button => button.addEventListener('click', () => { activeLaunchCategory = button.dataset.launchCategory; renderLaunches(); }));
+  document.querySelectorAll('[data-batch-posted]').forEach(input => input.addEventListener('change', async () => {
+    const launches = normalizeLaunchHistory(activeShift.launches || []).map(batch => batch.id === input.dataset.batchPosted ? { ...batch, dashboardLaunched: input.checked } : batch);
+    await saveShift({ launches });
+    renderLaunches();
+  }));
+  document.querySelectorAll('[data-legacy-launch-posted]').forEach(input => input.addEventListener('change', async () => {
+    await saveShift({ legacyLaunchStatus: { ...(activeShift.legacyLaunchStatus || {}), [input.dataset.legacyLaunchPosted]: input.checked } });
+    renderLaunches();
+  }));
+  document.querySelectorAll('[data-waste-photo]').forEach(input => input.addEventListener('change', () => {
+    appendPhotos(wastePhotoQueue, activeShift.id, input.files);
+    input.value = '';
+    renderLaunches();
+  }));
+  bindPhotoQueueActions(wastePhotoQueue, 'waste', renderLaunches);
+  document.querySelector('#shareWastePhotos')?.addEventListener('click', () => shareWastePhotos(activeShift.id));
 }
 
 async function shareWastePhotos(shiftId) {
@@ -264,7 +469,7 @@ async function shareWastePhotos(shiftId) {
   if (result.shared) {
     wastePhotoQueue.delete(shiftId);
     showToast('Compartilhamento aberto. Escolha o WhatsApp e o grupo.');
-    renderOperation();
+    renderLaunches();
   } else if (result.cancelled) showToast('Compartilhamento cancelado; as fotos continuam na lista.');
   else showToast('Não foi possível compartilhar em lote. Use ↓ para baixar fotos individualmente; a lista foi mantida.');
 }
@@ -285,20 +490,10 @@ async function renderOperation() {
   const taskDone = visibleTasks.filter(task => Number(activeShift.taskProgress?.[task.id]?.count) > 0).length;
   const projection = activeShift.projection || {};
   main.innerHTML = `${pageHeading('Operação')}${projectionFormMarkup(projection)}
-    <div class="summary-grid"><button class="summary-card" data-view="routes"><span>Validades</span><strong>${routeDone}/${kitchenRoutes.length}</strong></button><button class="summary-card" data-view="tasks"><span>Tarefas</span><strong>${taskDone}/${visibleTasks.length}</strong></button></div>
-    <section class="card shortcut-card"><div class="shortcut-grid"><button class="secondary" data-view="routes">Abrir rotas</button><button class="secondary" data-view="tasks">Abrir tarefas</button><button class="quiet" data-view="history">Histórico</button></div></section>
-    ${launchFormMarkup('waste')}${launchFormMarkup('breaks')}`;
+    <div class="summary-grid"><button class="summary-card" data-view="routes"><span>Validades</span><strong>${routeDone}/${kitchenRoutes.length}</strong></button><button class="summary-card" data-view="tasks"><span>Tarefas</span><strong>${taskDone}/${visibleTasks.length}</strong></button><button class="summary-card" data-view="launches"><span>Lançamentos</span><strong>›</strong></button></div>
+    ${quickLinksMarkup()}`;
   bindProjectionForm();
   bindViewButtons();
-  bindLaunchForm('waste');
-  bindLaunchForm('breaks');
-  document.querySelectorAll('[data-waste-photo]').forEach(input => input.addEventListener('change', () => {
-    appendPhotos(wastePhotoQueue, activeShift.id, input.files);
-    input.value = '';
-    renderOperation();
-  }));
-  bindPhotoQueueActions(wastePhotoQueue, 'waste', renderOperation);
-  document.querySelector('#shareWastePhotos')?.addEventListener('click', () => shareWastePhotos(activeShift.id));
 }
 
 function noShiftCard() {
@@ -419,7 +614,7 @@ async function renderRoutes() {
   const itemCards = visible.map((item, index) => {
     const checked = currentRun?.checks?.[item.id]?.checked === true;
     const details = [item.areas.join(' · '), item.locationDetail].filter(Boolean).join(' · ');
-    return `<article class="route-card"><div class="route-item-top"><label class="route-toggle"><input type="checkbox" data-route-check="${esc(item.id)}" ${checked ? 'checked' : ''} ${routeFilter === ALL_AREAS ? 'disabled' : ''}><span class="checkmark" aria-hidden="true"></span></label><div class="route-title"><strong>${esc(item.name)}</strong>${details ? `<small>${esc(details)}</small>` : ''}</div></div>
+    return `<article class="route-card ${checked ? 'completed' : ''}"><div class="route-item-top"><label class="route-toggle"><input type="checkbox" data-route-check="${esc(item.id)}" ${checked ? 'checked' : ''} ${routeFilter === ALL_AREAS ? 'disabled' : ''}><span class="checkmark" aria-hidden="true"></span></label><div class="route-title"><strong>${esc(item.name)}</strong>${details ? `<small>${esc(details)}</small>` : ''}</div></div>
       ${queuedPhotosMarkup(routePhotoQueue, item.id, 'route')}
       <div class="route-actions"><button type="button" class="quiet small-button" data-route-edit="${esc(item.id)}">Editar</button><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-route-photo="${esc(item.id)}"></label><button type="button" class="icon-button" data-route-up="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-route-down="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para baixo" ${index === visible.length - 1 ? 'disabled' : ''}>↓</button></div></article>`;
   }).join('');
@@ -547,12 +742,17 @@ async function moveRoute(id, delta) {
 function missionBatchRowMarkup(index) {
   const titleId = `mission-title-${index + 1}`;
   const noteId = `mission-note-${index + 1}`;
-  return `<div class="mission-batch-row" data-batch-name-row><div class="field"><label for="${titleId}">Missão ${index + 1}</label><input id="${titleId}" name="title" data-batch-name placeholder="Nome da missão"></div><div class="field"><label for="${noteId}">Observação</label><input id="${noteId}" name="note" placeholder="Opcional"></div></div>`;
+  const categoryId = `mission-category-${index + 1}`;
+  return `<div class="mission-batch-row" data-batch-name-row data-mission-row><div class="field"><label for="${titleId}">Tarefa ${index + 1}</label><input id="${titleId}" name="title" data-batch-name placeholder="Nome da tarefa"></div><div class="field"><label for="${noteId}">Observação / relatório</label><textarea id="${noteId}" name="note" placeholder="Opcional; as quebras de linha serão mantidas"></textarea></div><div class="field"><label for="${categoryId}">Categoria</label><select id="${categoryId}" name="category">${TASK_CATEGORIES.map(category => `<option value="${esc(category)}" ${category === 'Cozinha' ? 'selected' : ''}>${esc(category)}</option>`).join('')}</select></div><label class="task-option"><input name="copyableNote" type="checkbox">Permitir copiar observação</label></div>`;
+}
+
+function taskCategoryOptions(selected = 'Cozinha') {
+  return TASK_CATEGORIES.map(category => `<option value="${esc(category)}" ${category === selected ? 'selected' : ''}>${esc(category)}</option>`).join('');
 }
 
 function taskFormMarkup(task = null) {
-  if (task) return `<form id="taskForm" class="stack"><input type="hidden" name="id" value="${esc(task.id)}"><div class="field"><label for="taskTitle">Nome da tarefa</label><input id="taskTitle" name="title" required value="${esc(task.title || '')}" placeholder="Nome da missão"></div><div class="field"><label for="taskNote">Observação</label><textarea id="taskNote" name="note" placeholder="Opcional">${esc(task.note || '')}</textarea></div><button class="primary" type="submit">Salvar</button><button type="button" id="deleteTaskEdit" class="danger">Remover missão</button></form>`;
-  return `<form id="taskForm" class="stack"><div class="mission-batch-list" data-mission-name-list>${Array.from({ length: 3 }, (_, index) => missionBatchRowMarkup(index)).join('')}</div><button class="primary" type="submit">Adicionar missões</button></form>`;
+  if (task) return `<form id="taskForm" class="stack"><input type="hidden" name="id" value="${esc(task.id)}"><div class="field"><label for="taskTitle">Nome da tarefa</label><input id="taskTitle" name="title" required value="${esc(task.title || '')}" placeholder="Nome da tarefa"></div><div class="field"><label for="taskNote">Observação / relatório</label><textarea id="taskNote" name="note" placeholder="Opcional; mantenha o texto que deseja copiar">${esc(task.note || '')}</textarea></div><div class="field"><label for="taskCategory">Categoria</label><select id="taskCategory" name="category">${taskCategoryOptions(normalizeTaskCategory(task))}</select></div><label class="task-option"><input name="copyableNote" type="checkbox" ${task.copyableNote === true ? 'checked' : ''}>Permitir copiar observação</label><button class="primary" type="submit">Salvar</button><button type="button" id="deleteTaskEdit" class="danger">Remover tarefa</button></form>`;
+  return `<form id="taskForm" class="stack"><div class="mission-batch-list" data-mission-name-list>${Array.from({ length: 3 }, (_, index) => missionBatchRowMarkup(index)).join('')}</div><button class="primary" type="submit">Adicionar tarefas</button></form>`;
 }
 
 function taskPhotoShareButton(taskId) {
@@ -566,18 +766,21 @@ async function renderTasks() {
     bindViewButtons();
     return;
   }
-  const tasks = (await getAll(db, 'tasks')).filter(task => task.active !== false).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.title).localeCompare(String(b.title), 'pt-BR'));
+  const allTasks = (await getAll(db, 'tasks')).filter(task => task.active !== false).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.title).localeCompare(String(b.title), 'pt-BR'));
+  const tasks = allTasks.filter(task => taskFilter === 'all' || normalizeTaskCategory(task) === taskFilter);
   const progress = activeShift.taskProgress || {};
   const cards = tasks.map(task => {
     const done = Number(progress[task.id]?.count) > 0;
-    return `<article class="task-card" data-task-card="${esc(task.id)}"><div class="task-card-header"><label class="task-check-row"><input class="task-checkbox" type="checkbox" data-task-check="${esc(task.id)}" ${done ? 'checked' : ''}><span class="checkmark" aria-hidden="true"></span><strong>${esc(task.title)}</strong></label><button type="button" class="task-drag-handle" data-task-drag aria-label="Arrastar ${esc(task.title)} para ordenar">↕</button></div>
-      ${task.note ? `<p class="task-note">${esc(task.note)}</p>` : ''}${queuedPhotosMarkup(taskPhotoQueue, task.id, 'task')}
+    return `<article class="task-card ${done ? 'completed' : ''}" data-task-card="${esc(task.id)}"><div class="task-card-header"><label class="task-check-row"><input class="task-checkbox" type="checkbox" data-task-check="${esc(task.id)}" ${done ? 'checked' : ''}><span class="checkmark" aria-hidden="true"></span><strong>${esc(task.title)}</strong></label><button type="button" class="task-drag-handle" data-task-drag aria-label="Arrastar ${esc(task.title)} para ordenar">↕</button></div>
+      <span class="tag">${esc(normalizeTaskCategory(task))}</span>${task.note ? `<p class="task-note">${esc(task.note)}</p>${isCopyableTaskNote(task) ? `<div class="task-note-actions"><button type="button" class="secondary small-button copy-note-button" data-task-copy="${esc(task.id)}">Copiar observação</button></div>` : ''}` : ''}${queuedPhotosMarkup(taskPhotoQueue, task.id, 'task')}
       <div class="task-actions"><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-task-photo="${esc(task.id)}"></label>${taskPhotoShareButton(task.id)}<button type="button" class="quiet small-button" data-task-edit="${esc(task.id)}">Editar</button><button type="button" class="danger small-button" data-task-delete="${esc(task.id)}">Remover</button></div></article>`;
   }).join('');
-  main.innerHTML = `${pageHeading('Tarefas')}<p class="drag-hint">Segure a alça ↕ e arraste para reordenar as missões.</p><div class="task-list">${cards || '<div class="empty">Nenhuma missão.</div>'}</div><details id="taskEditor" class="card editor-card"><summary>Adicionar missão</summary>${taskFormMarkup()}</details>`;
+  const filters = `<div class="task-filter" aria-label="Filtrar tarefas">${['all', ...TASK_CATEGORIES].map(category => `<button type="button" data-task-filter="${esc(category)}" class="${taskFilter === category ? 'selected' : ''}" aria-pressed="${taskFilter === category}">${category === 'all' ? 'Todas' : esc(category)}</button>`).join('')}</div>`;
+  main.innerHTML = `${pageHeading('Tarefas')}${filters}<p class="drag-hint">Segure a alça ↕ e arraste para reordenar as tarefas.</p><div class="task-list">${cards || '<div class="empty">Nenhuma tarefa nesta categoria.</div>'}</div><details id="taskEditor" class="card editor-card"><summary>Adicionar tarefa</summary>${taskFormMarkup()}</details>`;
   bindDynamicNameRows(document.querySelector('[data-mission-name-list]'), missionBatchRowMarkup);
   bindTaskReordering(document.querySelector('.task-list'));
   document.querySelector('#taskForm').addEventListener('submit', addTask);
+  document.querySelectorAll('[data-task-filter]').forEach(button => button.addEventListener('click', () => { taskFilter = button.dataset.taskFilter; renderTasks(); }));
   document.querySelectorAll('[data-task-check]').forEach(input => input.addEventListener('change', () => setTaskDone(input.dataset.taskCheck, input.checked)));
   document.querySelectorAll('[data-task-photo]').forEach(input => input.addEventListener('change', () => {
     appendPhotos(taskPhotoQueue, input.dataset.taskPhoto, input.files);
@@ -588,6 +791,7 @@ async function renderTasks() {
   document.querySelectorAll('[data-task-photo-share]').forEach(button => button.addEventListener('click', () => shareTaskPhotos(button.dataset.taskPhotoShare)));
   document.querySelectorAll('[data-task-edit]').forEach(button => button.addEventListener('click', () => editTask(button.dataset.taskEdit)));
   document.querySelectorAll('[data-task-delete]').forEach(button => button.addEventListener('click', () => removeTask(button.dataset.taskDelete)));
+  document.querySelectorAll('[data-task-copy]').forEach(button => button.addEventListener('click', () => copyTaskNote(button.dataset.taskCopy)));
 }
 
 async function setTaskDone(id, checked) {
@@ -616,7 +820,7 @@ function bindTaskReordering(list) {
       const task = taskById.get(card.dataset.taskCard);
       return task ? saveOne(db, 'tasks', { ...task, order: (index + 1) * 10 }) : Promise.resolve();
     }));
-    showToast('Ordem das missões salva.');
+    showToast('Ordem das tarefas salva.');
   };
   list.querySelectorAll('[data-task-drag]').forEach(handle => {
     handle.addEventListener('pointerdown', event => {
@@ -647,25 +851,29 @@ function bindTaskReordering(list) {
 
 async function addTask(event) {
   event.preventDefault();
-  const form = new FormData(event.currentTarget);
+  const formElement = event.currentTarget;
+  const form = new FormData(formElement);
   const id = String(form.get('id') || '');
   const all = await getAll(db, 'tasks');
   if (id) {
     const existing = await getOne(db, 'tasks', id);
-    if (!existing) { showToast('Esta missão não está mais disponível.'); return; }
+    if (!existing) { showToast('Esta tarefa não está mais disponível.'); return; }
     const title = String(form.get('title') || '').trim();
-    if (!title) { showToast('Informe o nome da missão.'); return; }
-    await saveOne(db, 'tasks', { ...existing, title, note: String(form.get('note') || '').trim(), active: true, editable: true });
-    showToast('Missão atualizada.');
+    if (!title) { showToast('Informe o nome da tarefa.'); return; }
+    await saveOne(db, 'tasks', { ...existing, title, note: String(form.get('note') || '').trim(), category: TASK_CATEGORIES.includes(form.get('category')) ? String(form.get('category')) : 'Cozinha', copyableNote: form.get('copyableNote') === 'on', active: true, editable: true });
+    showToast('Tarefa atualizada.');
   } else {
-    const titles = form.getAll('title').map(value => String(value || '').trim());
-    const notes = form.getAll('note');
-    const entries = titles.map((title, index) => ({ title, note: String(notes[index] || '').trim() })).filter(entry => entry.title);
-    if (!entries.length) { showToast('Informe ao menos uma missão.'); return; }
+    const entries = [...formElement.querySelectorAll('[data-mission-row]')].map(row => ({
+      title: String(row.querySelector('[name="title"]')?.value || '').trim(),
+      note: String(row.querySelector('[name="note"]')?.value || '').trim(),
+      category: TASK_CATEGORIES.includes(row.querySelector('[name="category"]')?.value) ? row.querySelector('[name="category"]').value : 'Cozinha',
+      copyableNote: row.querySelector('[name="copyableNote"]')?.checked === true
+    })).filter(entry => entry.title);
+    if (!entries.length) { showToast('Informe ao menos uma tarefa.'); return; }
     const baseOrder = Math.max(0, ...all.map(item => Number(item.order) || 0));
     const now = new Date().toISOString();
     for (const [index, entry] of entries.entries()) await saveOne(db, 'tasks', { id: makeLocalId('task'), ...entry, type: 'check', maxPerShift: 1, active: true, editable: true, order: baseOrder + (index + 1) * 10, createdAt: now });
-    showToast(`${entries.length} missão(ões) adicionada(s).`);
+    showToast(`${entries.length} tarefa(s) adicionada(s).`);
   }
   renderTasks();
 }
@@ -675,7 +883,7 @@ async function editTask(id) {
   if (!task) return;
   const editor = document.querySelector('#taskEditor');
   editor.open = true;
-  editor.innerHTML = `<summary>Editar missão</summary>${taskFormMarkup(task)}`;
+  editor.innerHTML = `<summary>Editar tarefa</summary>${taskFormMarkup(task)}`;
   document.querySelector('#taskForm').addEventListener('submit', addTask);
   document.querySelector('#deleteTaskEdit').addEventListener('click', () => removeTask(id));
   editor.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -683,7 +891,7 @@ async function editTask(id) {
 
 async function removeTask(id) {
   const task = await getOne(db, 'tasks', id);
-  if (!task || !confirm(`Remover a missão “${task.title}”?`)) return;
+    if (!task || !confirm(`Remover a tarefa “${task.title}”?`)) return;
   await deleteOne(db, 'tasks', id);
   taskPhotoQueue.delete(id);
   renderTasks();
@@ -693,7 +901,7 @@ async function shareTaskPhotos(taskId) {
   const task = await getOne(db, 'tasks', taskId);
   const photos = taskPhotoQueue.get(taskId) || [];
   if (!photos.length) return;
-  const result = await shareFiles(photos.map(photo => photo.file), `Missão ${task?.title || ''}✅`);
+  const result = await shareFiles(photos.map(photo => photo.file), `Tarefa ${task?.title || ''}✅`);
   if (result.shared) {
     taskPhotoQueue.delete(taskId);
     showToast('Compartilhamento aberto. Escolha o WhatsApp e o grupo.');
@@ -702,10 +910,34 @@ async function shareTaskPhotos(taskId) {
   else showToast('Não foi possível compartilhar em lote. Use ↓ para baixar fotos individualmente; a lista foi mantida.');
 }
 
+async function copyTaskNote(taskId) {
+  const task = await getOne(db, 'tasks', taskId);
+  if (!isCopyableTaskNote(task)) { showToast('Ative “Permitir copiar observação” no editor da tarefa.'); return; }
+  const text = String(task.note || '');
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+    else {
+      const field = document.createElement('textarea');
+      field.value = text;
+      field.setAttribute('readonly', '');
+      field.style.position = 'fixed';
+      field.style.opacity = '0';
+      document.body.append(field);
+      field.select();
+      const copied = document.execCommand('copy');
+      field.remove();
+      if (!copied) throw new Error('Clipboard indisponível.');
+    }
+    showToast('Observação copiada. Cole no grupo quando estiver pronto.');
+  } catch {
+    showToast('Não foi possível copiar. Tente novamente ou selecione o texto manualmente.');
+  }
+}
+
 async function renderHistory() {
   const shifts = (await getAll(db, 'shifts')).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt)));
-  main.innerHTML = `${pageHeading('Histórico')}<section class="card backup-card"><h2>Backup</h2><p>Plantões, projeções, rotas e missões. Fotos ficam fora.</p><div class="action-row"><button type="button" id="exportBackup" class="secondary">Exportar</button><label class="quiet import-label">Importar<input id="importBackup" class="sr-only" type="file" accept="application/json,.json"></label></div></section>
-    <section class="card history-card"><h2>Plantões salvos <span class="tag">${shifts.length}</span></h2>${shifts.length ? `<div class="list">${shifts.map(shift => `<div class="list-item history-item"><div><strong>${esc(shift.title)}</strong><small>${shift.id === activeShift?.id ? 'Aberto agora' : shiftTypeLabel(shift.type)}</small></div><button type="button" class="secondary small-button" data-open-shift="${esc(shift.id)}">Abrir</button></div>`).join('')}</div>` : '<div class="empty">Nenhum plantão salvo.</div>'}</section><p class="footer-note">Dados locais neste aparelho.</p>`;
+  main.innerHTML = `${pageHeading('Histórico')}<section class="card backup-card"><h2>Backup</h2><p>Plantões, projeções, rotas, tarefas, lançamentos e opções pré-salvas. Fotos ficam fora.</p><div class="action-row"><button type="button" id="exportBackup" class="secondary">Exportar</button><label class="quiet import-label">Importar<input id="importBackup" class="sr-only" type="file" accept="application/json,.json"></label></div></section>
+    <section class="card history-card"><h2>Plantões salvos <span class="tag">${shifts.length}</span></h2>${shifts.length ? `<div class="list">${shifts.map(shift => `<div class="list-item history-item"><div class="history-item-main"><strong>${esc(shift.title)}</strong><small>${shift.id === activeShift?.id ? 'Aberto agora' : shiftTypeLabel(shift.type)}</small></div><div class="history-actions"><button type="button" class="secondary small-button" data-open-shift="${esc(shift.id)}">Abrir</button><button type="button" class="danger small-button" data-delete-shift="${esc(shift.id)}">Apagar</button></div></div>`).join('')}</div>` : '<div class="empty">Nenhum plantão salvo.</div>'}</section><p class="footer-note">Dados locais neste aparelho.</p>`;
   document.querySelector('#exportBackup').addEventListener('click', async () => {
     const backup = await exportBackup(db);
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
@@ -724,8 +956,9 @@ async function renderHistory() {
       const counts = await importBackup(db, await file.text());
       await seedIfEmpty(db, ROUTE_SEED, TASK_SEED);
       await loadCategories();
+      await loadLaunchConfig();
       await loadActiveShift();
-      showToast(`Importado: ${counts.shifts} plantão(ões), ${counts.routes} rotas, ${counts.tasks} missões.`);
+      showToast(`Importado: ${counts.shifts} plantão(ões), ${counts.routes} rotas, ${counts.tasks} tarefas.`);
       renderHistory();
     } catch (error) {
       showToast(error.message || 'Backup inválido.');
@@ -741,6 +974,21 @@ async function renderHistory() {
     currentView = 'shift';
     render();
   }));
+  document.querySelectorAll('[data-delete-shift]').forEach(button => button.addEventListener('click', () => deleteShiftFromHistory(button.dataset.deleteShift)));
+}
+
+async function deleteShiftFromHistory(id) {
+  const shift = await getOne(db, 'shifts', id);
+  if (!shift) { showToast('Este plantão já não existe.'); return; }
+  if (!confirm(`Apagar “${shift.title}”? A exclusão é local e não pode ser desfeita. Exporte um backup antes se quiser guardar os dados.`)) return;
+  await deleteOne(db, 'shifts', id);
+  wastePhotoQueue.delete(id);
+  if (activeShift?.id === id) {
+    localStorage.removeItem(ACTIVE_KEY);
+    activeShift = null;
+  }
+  showToast('Plantão apagado.');
+  renderHistory();
 }
 
 function updateNetworkBadge() {
@@ -755,8 +1003,11 @@ async function start() {
     db = await openDatabase();
     await seedIfEmpty(db, ROUTE_SEED, TASK_SEED);
     await loadCategories();
+    await loadLaunchConfig();
     await loadActiveShift();
     document.querySelectorAll('.nav-button').forEach(button => button.addEventListener('click', () => navTo(button.dataset.view)));
+    bindTopMenu();
+    bindViewButtons();
     window.addEventListener('online', updateNetworkBadge);
     window.addEventListener('offline', updateNetworkBadge);
     updateNetworkBadge();

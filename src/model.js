@@ -4,6 +4,8 @@ export const HOUR_BLOCKS = Array.from({ length: 24 }, (_, hour) => {
   return `${start} - ${end}`;
 });
 
+export const TASK_CATEGORIES = ['SMP', 'Cozinha', 'Balcão', 'Drive-Thru', 'Delivery'];
+
 const LEGACY_AREA_MAP = {
   kitchen: 'Cozinha',
   general: 'Rota de Validade'
@@ -28,6 +30,41 @@ export function normalizeRouteItem(item = {}) {
     location: areas[0] || oldLocation,
     locationDetail
   };
+}
+
+export function normalizeTaskCategory(task = {}) {
+  return TASK_CATEGORIES.includes(task.category) ? task.category : 'Cozinha';
+}
+
+export function isCopyableTaskNote(task = {}) {
+  return Boolean(task && typeof task === 'object' && task.copyableNote === true && String(task.note || '').trim());
+}
+
+export function normalizeLaunchConfig(value, defaults = { categories: [], presets: {} }) {
+  const source = value && typeof value === 'object' ? value : defaults;
+  const sourceCategories = Array.isArray(source.categories) && source.categories.length
+    ? source.categories
+    : (defaults.categories || []);
+  const categories = sourceCategories
+    .filter(category => category && typeof category.id === 'string' && String(category.name || '').trim())
+    .map((category, index) => ({
+      ...category,
+      id: category.id,
+      name: String(category.name).trim(),
+      kind: String(category.kind || 'custom'),
+      supportsPhotos: category.supportsPhotos === true,
+      active: category.active !== false,
+      order: Number.isFinite(Number(category.order)) ? Number(category.order) : (index + 1) * 10
+    }))
+    .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'pt-BR'));
+  const presets = {};
+  for (const category of categories) {
+    const configured = source.presets?.[category.id];
+    const fallback = defaults.presets?.[category.id] || [];
+    const items = Array.isArray(configured) ? configured : fallback;
+    presets[category.id] = [...new Set(items.map(item => String(item || '').trim()).filter(Boolean))];
+  }
+  return { categories, presets };
 }
 
 export function localDateISO(date = new Date()) {
@@ -58,6 +95,9 @@ export function normalizeLaunchHistory(value) {
         ...record,
         id: String(record.id || `launch-${batches.length + 1}`),
         createdAt: String(record.createdAt || ''),
+        categoryId: String(record.categoryId || ''),
+        categoryName: String(record.categoryName || ''),
+        dashboardLaunched: record.dashboardLaunched === true,
         items: record.items.filter(item => item && typeof item === 'object').map(item => ({
           ...item,
           product: String(item.product || '').trim(),
@@ -68,16 +108,16 @@ export function normalizeLaunchHistory(value) {
       legacyItems.push({ product: String(record.product).trim(), quantity: record.quantity ?? '' });
     }
   }
-  if (legacyItems.length) batches.unshift({ id: 'legacy-launches', createdAt: '', items: legacyItems });
+  if (legacyItems.length) batches.unshift({ id: 'legacy-launches', createdAt: '', categoryId: '', categoryName: '', dashboardLaunched: false, items: legacyItems });
   return batches;
 }
 
-export function createLaunchBatch(items, { id = `launch-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`, createdAt = new Date().toISOString() } = {}) {
+export function createLaunchBatch(items, { id = `launch-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`, createdAt = new Date().toISOString(), categoryId = '', categoryName = '', dashboardLaunched = false } = {}) {
   const validItems = Array.from(items || []).map(item => ({
     product: String(item?.product || '').trim(),
     quantity: Number(item?.quantity)
   })).filter(item => item.product && Number.isFinite(item.quantity) && item.quantity > 0);
-  return { id, createdAt, items: validItems };
+  return { id, createdAt, categoryId: String(categoryId), categoryName: String(categoryName), dashboardLaunched: dashboardLaunched === true, items: validItems };
 }
 
 export function createShiftRecord({ date, type, id = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`, createdAt = new Date().toISOString() }) {
@@ -98,6 +138,7 @@ export function createShiftRecord({ date, type, id = globalThis.crypto?.randomUU
     taskProgress: {},
     waste: [],
     breaks: [],
+    launches: [],
     notes: ''
   };
 }

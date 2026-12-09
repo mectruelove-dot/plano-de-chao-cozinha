@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLaunchBatch, createShiftRecord, filterRouteItems, HOUR_BLOCKS, localDateISO, normalizeLaunchHistory, normalizeRouteItem, validateBackupShape } from '../src/model.js';
+import { createLaunchBatch, createShiftRecord, filterRouteItems, HOUR_BLOCKS, isCopyableTaskNote, localDateISO, normalizeLaunchConfig, normalizeLaunchHistory, normalizeRouteItem, normalizeTaskCategory, validateBackupShape } from '../src/model.js';
+import { DEFAULT_LAUNCH_CONFIG } from '../src/data.js';
 
-test('mantém dois plantões distintos na mesma data e inicializa campos de projeção e breaks', () => {
+test('mantém dois plantões distintos na mesma data e inicializa campos de projeção e lançamentos', () => {
   const day = createShiftRecord({ date: '2026-12-08', type: 'day', id: 'day-1' });
   const night = createShiftRecord({ date: '2026-12-08', type: 'night', id: 'night-1' });
   assert.notEqual(day.id, night.id);
@@ -12,6 +13,7 @@ test('mantém dois plantões distintos na mesma data e inicializa campos de proj
   assert.equal(day.projectionSaved, false);
   assert.deepEqual(day.routeRuns, []);
   assert.deepEqual(day.breaks, []);
+  assert.deepEqual(day.launches, []);
 });
 
 test('gera as 24 faixas horárias, incluindo a virada da meia-noite', () => {
@@ -42,13 +44,16 @@ test('filtra por categoria dinâmica, aceita área legada e ordena os itens', ()
   assert.deepEqual(filterRouteItems(items, '__all__').map(item => item.id), ['a', 'b']);
 });
 
-test('normaliza desperdício legado sem inventar horário', () => {
+test('normaliza desperdício legado sem inventar horário nem classificação', () => {
   assert.deepEqual(normalizeLaunchHistory([
     { product: 'Torta de maçã', quantity: '2' },
     { product: 'Bacon', quantity: '0.5' }
   ]), [{
     id: 'legacy-launches',
     createdAt: '',
+    categoryId: '',
+    categoryName: '',
+    dashboardLaunched: false,
     items: [
       { product: 'Torta de maçã', quantity: '2' },
       { product: 'Bacon', quantity: '0.5' }
@@ -57,25 +62,55 @@ test('normaliza desperdício legado sem inventar horário', () => {
   assert.deepEqual(normalizeLaunchHistory(undefined), []);
 });
 
-test('cria um lote com timestamp e ignora produtos sem quantidade positiva', () => {
+test('cria lote categorizado e inicia confirmação de dashboard desmarcada', () => {
   const batch = createLaunchBatch([
-    { product: 'Torta', quantity: '2' },
+    { product: 'Carne 10:1', quantity: '2' },
     { product: 'Molho', quantity: '0' },
     { product: '', quantity: '1' }
-  ], { id: 'waste-1', createdAt: '2026-12-08T08:00:00.000Z' });
+  ], { id: 'waste-1', createdAt: '2026-12-08T08:00:00.000Z', categoryId: 'waste-incomplete', categoryName: 'Desperdício Incompleto' });
   assert.deepEqual(batch, {
     id: 'waste-1',
     createdAt: '2026-12-08T08:00:00.000Z',
-    items: [{ product: 'Torta', quantity: 2 }]
+    categoryId: 'waste-incomplete',
+    categoryName: 'Desperdício Incompleto',
+    dashboardLaunched: false,
+    items: [{ product: 'Carne 10:1', quantity: 2 }]
   });
 });
 
-test('mantém lotes novos e agrupa eventuais registros antigos restantes', () => {
-  const batch = { id: 'b1', createdAt: '2026-12-08T08:00:00.000Z', items: [{ product: 'Torta', quantity: 1 }] };
+test('normaliza categorias e presets expansíveis sem descartar lista customizada', () => {
+  const config = normalizeLaunchConfig({
+    categories: [
+      { id: 'custom-1', name: 'Ajuste da loja', kind: 'custom', active: true, order: 5 },
+      { id: 'breaks', name: 'Breaks', kind: 'breaks', active: false, order: 20 }
+    ],
+    presets: { 'custom-1': ['Produto A', 'Produto A', ' Produto B '] }
+  }, DEFAULT_LAUNCH_CONFIG);
+  assert.deepEqual(config.categories.map(category => category.id), ['custom-1', 'breaks']);
+  assert.deepEqual(config.presets['custom-1'], ['Produto A', 'Produto B']);
+  assert.deepEqual(config.presets.breaks, ['Big Mac', 'Batata M', 'Colosso', 'Refri', 'Cheddar']);
+  assert.equal(config.categories[1].active, false);
+});
+
+test('preserva lotes digitados e agrupa registros legados sem confirmação marcada', () => {
+  const batch = { id: 'b1', createdAt: '2026-12-08T08:00:00.000Z', categoryId: 'breaks', categoryName: 'Breaks', dashboardLaunched: true, items: [{ product: 'Torta', quantity: 1 }] };
   assert.deepEqual(normalizeLaunchHistory([{ product: 'Pão', quantity: '1' }, batch]), [
-    { id: 'legacy-launches', createdAt: '', items: [{ product: 'Pão', quantity: '1' }] },
+    { id: 'legacy-launches', createdAt: '', categoryId: '', categoryName: '', dashboardLaunched: false, items: [{ product: 'Pão', quantity: '1' }] },
     batch
   ]);
+});
+
+test('usa Cozinha como categoria visual para tarefas antigas sem reescrever o registro', () => {
+  assert.equal(normalizeTaskCategory({ id: 'old-task' }), 'Cozinha');
+  assert.equal(normalizeTaskCategory({ category: 'SMP' }), 'SMP');
+  assert.equal(normalizeTaskCategory({ category: 'outra' }), 'Cozinha');
+});
+
+test('só permite copiar observação quando habilitada e não vazia', () => {
+  assert.equal(isCopyableTaskNote({ note: 'Relatório\nPronto', copyableNote: true }), true);
+  assert.equal(isCopyableTaskNote({ note: 'Relatório', copyableNote: false }), false);
+  assert.equal(isCopyableTaskNote({ note: '   ', copyableNote: true }), false);
+  assert.equal(isCopyableTaskNote(null), false);
 });
 
 test('aceita backup v1 antigo e backup v2 com configurações', () => {
