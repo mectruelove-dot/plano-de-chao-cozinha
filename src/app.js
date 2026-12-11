@@ -1,6 +1,6 @@
 import { openDatabase, getAll, getOne, saveOne, deleteOne, seedIfEmpty, exportBackup, importBackup } from './db.js';
 import { DEFAULT_LAUNCH_CONFIG, DEFAULT_ROUTE_CATEGORIES, ROUTE_SEED, TASK_CATEGORIES, TASK_SEED, DOUBLE_CHECK_LISTS } from './data.js';
-import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, matchesSearch, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, reorderWithinCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption, DEFAULT_REPORT_TEMPLATE, normalizeReportTemplate, buildReportText, classifyReportMetric, hasInvalidReportMetrics, normalizeDoubleCheckEntry } from './model.js';
+import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, matchesSearch, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, reorderWithinCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption, DEFAULT_REPORT_TEMPLATE, normalizeReportTemplate, buildReportText, classifyReportMetric, hasInvalidReportMetrics, normalizeDoubleCheckEntry, summarizeBackupRecords, backupNeedsAttention } from './model.js';
 import { shareFiles, downloadFile } from './photos.js';
 import { normalizeTheme, nextTheme, themeLabel } from './theme.js';
 
@@ -32,6 +32,7 @@ const taskPhotoQueue = new Map();
 const wastePhotoQueue = new Map();
 let photoCaptionTemplates = {};
 let themePreference = 'system';
+const BACKUP_STATUS_ID = 'backup-status';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const shiftTypeLabel = type => type === 'day' ? 'Diurno' : 'Noturno';
@@ -65,6 +66,39 @@ async function loadTheme() {
   const setting = await getOne(db, 'settings', 'theme');
   themePreference = normalizeTheme(setting?.value);
   applyTheme();
+}
+
+async function getBackupSnapshot() {
+  const data = {};
+  for (const name of ['shifts', 'routes', 'tasks', 'settings', 'photos']) data[name] = await getAll(db, name);
+  return summarizeBackupRecords(data);
+}
+
+async function getBackupStatus() {
+  return (await getOne(db, 'settings', BACKUP_STATUS_ID))?.value || null;
+}
+
+function backupDateLabel(value) {
+  if (!value) return 'Ainda não foi gerado neste aparelho.';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'Data não reconhecida.' : date.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+async function saveBackupFile(blob, fileName) {
+  if (typeof window.showSaveFilePicker === 'function') {
+    const handle = await window.showSaveFilePicker({ suggestedName: fileName, types: [{ description: 'Backup JSON', accept: { 'application/json': ['.json'] } }] });
+    const writable = await handle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+    return 'seletor';
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return 'download';
 }
 
 function bindThemeToggle() {
@@ -1447,18 +1481,33 @@ async function copyTaskNote(taskId) {
 
 async function renderHistory() {
   const shifts = (await getAll(db, 'shifts')).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt)));
-  main.innerHTML = `${pageHeading('Histórico')}<section class="card backup-card"><h2>Backup seguro</h2><p>Inclui plantões, rotas, tarefas, configurações e fotos. Na importação, os dados que já existem neste aparelho são preservados.</p><div class="action-row"><button type="button" id="exportBackup" class="secondary">Exportar</button><label class="quiet import-label">Importar<input id="importBackup" class="sr-only" type="file" accept="application/json,.json"></label></div></section>
+  const status = await getBackupStatus();
+  const snapshot = await getBackupSnapshot();
+  const needsAttention = backupNeedsAttention(status, snapshot);
+  const statusText = needsAttention ? 'Backup precisa de atenção' : 'Backup confirmado';
+  const statusClass = needsAttention ? 'backup-status attention' : 'backup-status confirmed';
+  const changeText = status?.snapshot && JSON.stringify(status.snapshot) !== JSON.stringify(snapshot) ? 'Há alterações desde o backup confirmado.' : 'Nenhuma alteração detectada desde o backup.';
+  main.innerHTML = `${pageHeading('Histórico')}<section class="card backup-card"><div class="row"><h2>Backup seguro</h2><span class="tag ${needsAttention ? 'backup-tag-attention' : 'backup-tag-confirmed'}">${statusText}</span></div><p>Os dados estão salvos neste aparelho no IndexedDB. O backup externo só existe depois que você salvar o arquivo fora do navegador.</p><div class="backup-status ${statusClass}"><strong>Último backup gerado</strong><span>${backupDateLabel(status?.exportedAt)}</span><small>${status?.fileName ? `Arquivo: ${esc(status.fileName)} · ` : ''}${esc(changeText)}${status?.exportedAt && Date.now() - Date.parse(status.exportedAt) > 7 * 24 * 60 * 60 * 1000 ? ' Backup com mais de 7 dias.' : ''}</small></div><div class="action-row"><button type="button" id="exportBackup" class="secondary">Gerar e salvar backup</button><label class="quiet import-label">Importar<input id="importBackup" class="sr-only" type="file" accept="application/json,.json"></label></div>${status?.exportedAt && !status?.confirmedAt ? '<button type="button" id="confirmBackup" class="primary wide-button">Confirmei que salvei o arquivo</button>' : ''}</section>
     <section class="card history-card"><h2>Plantões salvos <span class="tag">${shifts.length}</span></h2>${shifts.length ? `<div class="list">${shifts.map(shift => `<div class="list-item history-item"><div class="history-item-main"><strong>${esc(shift.title)}</strong><small>${shift.id === activeShift?.id ? 'Aberto agora' : shiftTypeLabel(shift.type)}</small></div><div class="history-actions"><button type="button" class="secondary small-button" data-open-shift="${esc(shift.id)}">Abrir</button><button type="button" class="danger small-button" data-delete-shift="${esc(shift.id)}">Apagar</button></div></div>`).join('')}</div>` : '<div class="empty">Nenhum plantão salvo.</div>'}</section><p class="footer-note">Dados locais neste aparelho.</p>`;
   document.querySelector('#exportBackup').addEventListener('click', async () => {
-    const backup = await exportBackup(db);
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `plano-de-chao-backup-${localDateISO()}.json`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-    showToast('Backup exportado.');
+    try {
+      const backup = await exportBackup(db);
+      const fileName = `plano-de-chao-backup-${localDateISO()}.json`;
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const method = await saveBackupFile(blob, fileName);
+      await saveOne(db, 'settings', { id: BACKUP_STATUS_ID, value: { exportedAt: backup.exportedAt, confirmedAt: '', fileName, snapshot: await getBackupSnapshot(), counts: Object.fromEntries(Object.entries(backup.data).map(([key, value]) => [key, value.length])) } });
+      showToast(method === 'seletor' ? 'Backup salvo no local escolhido. Confirme abaixo.' : 'Download do backup iniciado. Confirme abaixo após guardar o arquivo.');
+      renderHistory();
+    } catch (error) {
+      if (error?.name !== 'AbortError') showToast('Não foi possível salvar o backup.');
+    }
+  });
+  document.querySelector('#confirmBackup')?.addEventListener('click', async () => {
+    const current = await getBackupStatus();
+    if (!current?.exportedAt) return;
+    await saveOne(db, 'settings', { id: BACKUP_STATUS_ID, value: { ...current, confirmedAt: new Date().toISOString() } });
+    showToast('Backup marcado como confirmado.');
+    renderHistory();
   });
   document.querySelector('#importBackup').addEventListener('change', async event => {
     const file = event.target.files?.[0];
@@ -1531,7 +1580,9 @@ async function start() {
     window.addEventListener('offline', updateNetworkBadge);
     updateNetworkBadge();
     render();
-    if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {});
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      navigator.serviceWorker.register('./sw.js').then(registration => registration.update()).catch(() => {});
+    }
   } catch (error) {
     main.innerHTML = `${pageHeading('Erro ao abrir')}<section class="card notice">${esc(error.message)} <button type="button" class="quiet" data-view="shift">Voltar</button></section>`;
     bindViewButtons();
