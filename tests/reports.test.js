@@ -95,7 +95,7 @@ test('omite o mês vazio e converte seus valores preenchidos em status', () => {
   });
   assert.doesNotMatch(empty, /Tempos acumulados do mês/);
   assert.match(included, /\*Tempos acumulados do mês 1 a 8\*/);
-  assert.match(included, /Delivery: ✅/);
+  assert.match(included, /Delivery: 4m18s✅/);
   assert.match(included, /MFY: Sem acesso❌/);
 });
 

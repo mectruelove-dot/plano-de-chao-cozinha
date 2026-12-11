@@ -1,8 +1,9 @@
 import { DEFAULT_ROUTE_CATEGORIES } from './data.js';
 
 const DB_NAME = 'plano-chao-cozinha';
-const DB_VERSION = 2;
-const STORE_NAMES = ['shifts', 'routes', 'tasks', 'settings'];
+const DB_VERSION = 3;
+const STORE_NAMES = ['shifts', 'routes', 'tasks', 'settings', 'photos'];
+const BACKUP_STORE_NAMES = ['shifts', 'routes', 'tasks', 'settings'];
 const BACKUP_CORE_STORES = ['shifts', 'routes', 'tasks'];
 const ROUTE_CATEGORIES_ID = 'route-categories';
 
@@ -105,14 +106,14 @@ export async function seedIfEmpty(db, routes, tasks) {
 
 export async function exportBackup(db) {
   const data = {};
-  for (const name of STORE_NAMES) data[name] = await getAll(db, name);
+  for (const name of BACKUP_STORE_NAMES) data[name] = await getAll(db, name);
   return { app: DB_NAME, schemaVersion: DB_VERSION, exportedAt: new Date().toISOString(), data };
 }
 
 export function parseBackup(text) {
   let parsed;
   try { parsed = JSON.parse(text); } catch { throw new Error('O arquivo não parece ser um backup JSON válido.'); }
-  if (parsed?.app !== DB_NAME || ![1, 2].includes(parsed.schemaVersion) || !parsed.data) throw new Error('Este backup não pertence a uma versão compatível do Plano de Chão.');
+  if (parsed?.app !== DB_NAME || ![1, 2, 3].includes(parsed.schemaVersion) || !parsed.data) throw new Error('Este backup não pertence a uma versão compatível do Plano de Chão.');
   for (const name of BACKUP_CORE_STORES) if (!Array.isArray(parsed.data[name])) throw new Error(`Backup incompleto: lista ${name} ausente.`);
   if (parsed.schemaVersion === 2 && !Array.isArray(parsed.data.settings)) throw new Error('Backup incompleto: lista settings ausente.');
   if (!Array.isArray(parsed.data.settings)) parsed.data.settings = [];
@@ -122,7 +123,7 @@ export function parseBackup(text) {
 export async function importBackup(db, text) {
   const backup = parseBackup(text);
   const counts = { shifts: 0, routes: 0, tasks: 0, settings: 0 };
-  for (const name of STORE_NAMES) {
+  for (const name of BACKUP_STORE_NAMES) {
     for (const item of backup.data[name] || []) {
       if (!item || typeof item.id !== 'string') continue;
       await saveOne(db, name, item);

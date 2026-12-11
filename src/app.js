@@ -1,6 +1,6 @@
 import { openDatabase, getAll, getOne, saveOne, deleteOne, seedIfEmpty, exportBackup, importBackup } from './db.js';
-import { DEFAULT_LAUNCH_CONFIG, DEFAULT_ROUTE_CATEGORIES, ROUTE_SEED, TASK_CATEGORIES, TASK_SEED } from './data.js';
-import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, matchesSearch, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption, DEFAULT_REPORT_TEMPLATE, normalizeReportTemplate, buildReportText, classifyReportMetric, hasInvalidReportMetrics } from './model.js';
+import { DEFAULT_LAUNCH_CONFIG, DEFAULT_ROUTE_CATEGORIES, ROUTE_SEED, TASK_CATEGORIES, TASK_SEED, DOUBLE_CHECK_LISTS } from './data.js';
+import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, matchesSearch, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption, DEFAULT_REPORT_TEMPLATE, normalizeReportTemplate, buildReportText, classifyReportMetric, hasInvalidReportMetrics, normalizeDoubleCheckEntry } from './model.js';
 import { shareFiles, downloadFile } from './photos.js';
 import { normalizeTheme, nextTheme, themeLabel } from './theme.js';
 
@@ -18,6 +18,7 @@ let launchConfig = null;
 let activeLaunchCategory = 'waste-incomplete';
 let taskFilter = 'Cozinha';
 let taskSearch = '';
+let doubleCheckListName = 'Estoque seco';
 let toastTimer;
 let projectionEditing = false;
 let reportTemplate = null;
@@ -203,8 +204,8 @@ async function persistPhotoCaptionBeforeShare(key, caption) {
     await savePhotoCaptionTemplate(key, caption);
     return true;
   } catch {
-    showToast('Não foi possível salvar a mensagem; as fotos continuam na lista.');
-    return false;
+    showToast('A mensagem padrão não foi salva; tentando compartilhar as fotos mesmo assim.');
+    return true;
   }
 }
 
@@ -298,21 +299,41 @@ function projectionHasValues(projection = {}) {
   return Object.values(projectionValues(projection)).some(value => String(value ?? '').trim() !== '');
 }
 
+function doubleCheckEntries(listName) {
+  const saved = activeShift?.doubleChecks?.[listName] || {};
+  return (DOUBLE_CHECK_LISTS[listName] || []).map(item => normalizeDoubleCheckEntry({ item, ...(saved[item] || {}) }));
+}
+
+function doubleCheckMarkup() {
+  const entries = doubleCheckEntries(doubleCheckListName);
+  const done = entries.filter(entry => entry.checked).length;
+  const tabs = Object.keys(DOUBLE_CHECK_LISTS).map(name => `<button type="button" data-double-check-list="${esc(name)}" class="${name === doubleCheckListName ? 'selected' : ''}">${esc(name)}</button>`).join('');
+  const rows = entries.length ? entries.map(entry => `<div class="double-check-row"><span class="double-check-item">${esc(entry.item)}</span><input class="double-check-date" data-double-check-field="day" data-double-check-item="${esc(entry.item)}" inputmode="numeric" maxlength="2" placeholder="dd" value="${esc(entry.day === '00' ? '' : entry.day)}"><input class="double-check-date" data-double-check-field="month" data-double-check-item="${esc(entry.item)}" inputmode="numeric" maxlength="2" placeholder="mm" value="${esc(entry.month === '00' ? '' : entry.month)}"><input class="double-check-date" data-double-check-field="year" data-double-check-item="${esc(entry.item)}" inputmode="numeric" maxlength="2" placeholder="aa" value="${esc(entry.year)}"><label class="double-check-ok"><input type="checkbox" data-double-check-field="checked" data-double-check-item="${esc(entry.item)}" ${entry.checked ? 'checked' : ''} aria-label="Confirmar ${esc(entry.item)}"><span>✓</span></label></div>`).join('') : '<p class="muted-note">Lista reservada para você cadastrar os itens desta câmara.</p>';
+  return `<section class="card double-check-card"><div class="row"><div><h2>Dupla Checagem</h2><p>Validade rápida · ${done}/${entries.length} conferidos</p></div><span class="tag">Missão</span></div><div class="double-check-tabs">${tabs}</div>${entries.length ? '<div class="double-check-head"><span>Produto</span><span>Dia</span><span>Mês</span><span>Ano</span><span>OK</span></div>' : ''}<div class="double-check-list">${rows}</div></section>`;
+}
+
+function bindDoubleCheck() {
+  document.querySelectorAll('[data-double-check-list]').forEach(button => button.addEventListener('click', () => { doubleCheckListName = button.dataset.doubleCheckList; renderShift(); }));
+  document.querySelectorAll('[data-double-check-field]').forEach(input => input.addEventListener('change', async () => {
+    const item = input.dataset.doubleCheckItem;
+    const list = { ...(activeShift.doubleChecks?.[doubleCheckListName] || {}) };
+    const current = normalizeDoubleCheckEntry({ item, ...(list[item] || {}) });
+    list[item] = normalizeDoubleCheckEntry({ ...current, [input.dataset.doubleCheckField]: input.type === 'checkbox' ? input.checked : input.value });
+    await saveShift({ doubleChecks: { ...(activeShift.doubleChecks || {}), [doubleCheckListName]: list } });
+    showToast('Dupla checagem salva.');
+  }));
+}
+
 function projectionFormMarkup(projection = {}) {
-  const value = projectionValues(projection);
-  const isSaved = activeShift?.projectionSaved === true || projectionHasValues(projection);
+  const areas = ['Cozinha', 'Balcão', 'Drive-Thru', 'McDelivery'];
+  const legacy = projectionValues(projection);
+  const values = projection.areas && typeof projection.areas === 'object' ? projection.areas : { Cozinha: legacy };
+  const isSaved = activeShift?.projectionSaved === true || areas.some(area => projectionHasValues(values[area] || {}));
   if (isSaved && !projectionEditing) {
-    return `<section class="card projection-summary"><h2>Horário Pico</h2><div class="projection-readonly"><div><span>Hora</span><strong>${esc(value.peakRange || '—')}</strong></div><div><span>GC's Projetados</span><strong>${esc(value.gcs || '—')}</strong></div><div><span>Produtos Projetados</span><strong>${esc(value.products || '—')}</strong></div><div><span>Pessoas</span><strong>${esc(value.people || '—')}</strong></div></div><button type="button" id="editProjection" class="quiet small-button">Editar</button></section>`;
+    return `<section class="card projection-summary"><div class="row"><h2>Horários de pico</h2><span class="tag">4 áreas</span></div><div class="projection-area-grid">${areas.map(area => { const value = values[area] || {}; return `<div class="projection-area"><strong>${esc(area)}</strong><span>${esc(value.peakRange || '—')}</span><small>GC ${esc(value.gcs || '—')} · Prod. ${esc(value.products || '—')} · Pessoas ${esc(value.people || '—')}</small></div>`; }).join('')}</div><button type="button" id="editProjection" class="quiet small-button">Editar</button></section>`;
   }
-  const options = HOUR_BLOCKS.map(range => `<option value="${range}" ${value.peakRange === range ? 'selected' : ''}>${range}</option>`).join('');
-  return `<form id="projectionForm" class="card projection-form">
-    <h2>Horário Pico</h2>
-    <div class="field"><label for="peakRange">Hora</label><select id="peakRange" name="peakRange"><option value="">Selecione</option>${options}</select></div>
-    <div class="field"><label for="projectedGcs">GC's Projetados</label><input id="projectedGcs" name="gcs" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.gcs)}"></div>
-    <div class="field"><label for="projectedProducts">Produtos Projetados</label><input id="projectedProducts" name="products" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.products)}"></div>
-    <div class="field"><label for="projectedPeople">Pessoas</label><input id="projectedPeople" name="people" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.people)}"></div>
-    <div class="projection-actions"><button class="primary" type="submit">Salvar</button>${isSaved ? '<button type="button" id="cancelProjectionEdit" class="quiet">Cancelar</button>' : ''}</div>
-  </form>`;
+  const rows = areas.map(area => { const value = values[area] || {}; const areaOptions = HOUR_BLOCKS.map(range => `<option value="${range}" ${value.peakRange === range ? 'selected' : ''}>${range}</option>`).join(''); return `<div class="projection-area-form"><strong>${esc(area)}</strong><select name="peakRange-${esc(area)}" aria-label="Horário de pico ${esc(area)}"><option value="">Hora</option>${areaOptions}</select><input name="gcs-${esc(area)}" type="number" min="0" inputmode="numeric" placeholder="GC" value="${esc(value.gcs || '')}"><input name="products-${esc(area)}" type="number" min="0" inputmode="numeric" placeholder="Prod." value="${esc(value.products || '')}"><input name="people-${esc(area)}" type="number" min="0" inputmode="numeric" placeholder="Pessoas" value="${esc(value.people || '')}"></div>`; }).join('');
+  return `<form id="projectionForm" class="card projection-form"><h2>Horários de pico</h2><p>Registre o intervalo e os valores de cada área no mesmo cartão.</p><div class="projection-area-forms">${rows}</div><div class="projection-actions"><button class="primary" type="submit">Salvar</button>${isSaved ? '<button type="button" id="cancelProjectionEdit" class="quiet">Cancelar</button>' : ''}</div></form>`;
 }
 
 function bindProjectionForm() {
@@ -327,18 +348,16 @@ function bindProjectionForm() {
   document.querySelector('#projectionForm')?.addEventListener('submit', async event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const peakRange = String(form.get('peakRange') || '');
-    const [start = '', end = ''] = peakRange.split(' - ');
-    const gcs = String(form.get('gcs') || '');
+    const areas = {};
+    for (const area of ['Cozinha', 'Balcão', 'Drive-Thru', 'McDelivery']) {
+      const peakRange = String(form.get(`peakRange-${area}`) || '');
+      const [start = '', end = ''] = peakRange.split(' - ');
+      areas[area] = { peakRange, gcs: String(form.get(`gcs-${area}`) || ''), products: String(form.get(`products-${area}`) || ''), people: String(form.get(`people-${area}`) || ''), peakStart: start ? `${start}:00` : '', peakEnd: end ? `${end}:00` : '' };
+    }
     await saveShift({ projection: {
       ...(activeShift.projection || {}),
-      peakRange,
-      gcs,
-      clients: gcs,
-      products: String(form.get('products') || ''),
-      people: String(form.get('people') || ''),
-      peakStart: start ? `${start}:00` : '',
-      peakEnd: end ? `${end}:00` : ''
+      areas,
+      ...areas.Cozinha
     }, projectionSaved: true });
     projectionEditing = false;
     showToast('Salvo.');
@@ -381,8 +400,7 @@ function reportValueFieldMarkup(field, scope = 'other') {
   const percentageMetric = field.metricType === 'percentage' && Number.isFinite(field.minPercent);
   const numericMetric = secondsMetric || percentageMetric;
   const placeholder = percentageMetric ? 'Ex.: 100%' : secondsMetric ? (field.timeFormat === 'duration' ? 'Ex.: 4:18' : `Ex.: ${field.maxSeconds}`) : '';
-  const result = numericMetric ? `<small class="muted-note report-metric-result" data-report-result="${esc(key)}">Resultado: ${esc(reportMetricStatusText(classifyReportMetric(field, value)))}</small>` : '';
-  return `<label class="field report-value-field"><span>${esc(field.label + suffix)}</span><input type="text" data-report-value="${esc(key)}" value="${esc(value)}" ${placeholder ? `placeholder="${placeholder}"` : ''} autocomplete="off"></label>${result}`;
+  return `<label class="field report-value-field"><span>${esc(field.label + suffix)}</span><input type="text" data-report-value="${esc(key)}" value="${esc(value)}" ${placeholder ? `placeholder="${placeholder}"` : ''} autocomplete="off"></label>`;
 }
 function reportSectionFormMarkup(section) {
   const configured = reportDraft.includeSections?.[section.id];
@@ -628,8 +646,9 @@ async function renderShift() {
   const tasks = (await getAll(db, 'tasks')).filter(task => task.active !== false);
   const taskDone = tasks.filter(task => Number(activeShift.taskProgress?.[task.id]?.count) > 0).length;
   const launchCount = (activeShift.launches || []).length + (activeShift.waste || []).length + (activeShift.breaks || []).length;
-  main.innerHTML = `<section class="card shift-card"><div><strong>${esc(activeShift.title)}</strong><span>${shiftTypeLabel(activeShift.type)}</span></div><div class="action-row quick-actions"><button type="button" class="primary small-button" data-view="routes">Abrir rotas</button><button type="button" class="secondary small-button" data-view="tasks">Ver tarefas</button><button type="button" class="secondary small-button" data-view="launches">Lançar agora</button><button type="button" class="quiet small-button" data-action="new-shift">Novo plantão</button><button type="button" class="quiet small-button" data-action="finish-shift">Encerrar</button></div></section>${projectionFormMarkup(activeShift.projection)}${quickLinksMarkup({ routeDone, routeTotal: kitchenRoutes.length, taskDone, taskTotal: tasks.length, launchCount })}`;
+  main.innerHTML = `<section class="card shift-card"><div><strong>${esc(activeShift.title)}</strong><span>${shiftTypeLabel(activeShift.type)}</span></div><div class="action-row quick-actions"><button type="button" class="primary small-button" data-view="routes">Abrir rotas</button><button type="button" class="secondary small-button" data-view="tasks">Ver tarefas</button><button type="button" class="secondary small-button" data-view="launches">Lançar agora</button><button type="button" class="quiet small-button" data-action="new-shift">Novo plantão</button><button type="button" class="quiet small-button" data-action="finish-shift">Encerrar</button></div></section>${projectionFormMarkup(activeShift.projection)}${doubleCheckMarkup()}${quickLinksMarkup({ routeDone, routeTotal: kitchenRoutes.length, taskDone, taskTotal: tasks.length, launchCount })}`;
   bindProjectionForm();
+  bindDoubleCheck();
   bindShiftActions();
   bindViewButtons();
 }
@@ -904,6 +923,7 @@ async function shareWastePhotos(shiftId) {
   if (!await persistPhotoCaptionBeforeShare(key, caption)) return;
   const result = await shareFiles(photos.map(photo => photo.file), caption);
   if (result.shared) {
+    await markPhotosShared(photos, 'waste', shiftId);
     wastePhotoQueue.delete(shiftId);
     showToast('Compartilhamento aberto. Escolha o WhatsApp e o grupo.');
     renderLaunches();
@@ -970,21 +990,54 @@ function routeFormMarkup(item = null) {
 function queuedPhotosMarkup(queue, ownerId, kind) {
   const photos = queue.get(ownerId) || [];
   if (!photos.length) return '';
-  return `<div class="photo-list">${photos.map(photo => `<div class="photo-file"><span>${esc(photo.name)}</span><span class="photo-buttons"><button type="button" class="icon-button photo-download" data-${kind}-photo-download="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Baixar ${esc(photo.name)}">↓</button><button type="button" class="icon-button photo-remove" data-${kind}-photo-remove="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Remover ${esc(photo.name)}">×</button></span></div>`).join('')}</div>`;
+  return `<div class="photo-list">${photos.map(photo => `<div class="photo-file"><span>${esc(photo.name)}</span><span class="photo-buttons"><button type="button" class="icon-button photo-share-one" data-${kind}-photo-share="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Compartilhar ${esc(photo.name)}">↑</button><button type="button" class="icon-button photo-download" data-${kind}-photo-download="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Baixar ${esc(photo.name)}">↓</button><button type="button" class="icon-button photo-remove" data-${kind}-photo-remove="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Remover ${esc(photo.name)}">×</button></span></div>`).join('')}</div>`;
 }
 
 function appendPhotos(queue, ownerId, fileList) {
   const existing = queue.get(ownerId) || [];
   for (const file of Array.from(fileList || [])) {
-    if (file.type?.startsWith('image/')) existing.push({ id: makeLocalId('photo'), file, name: file.name || 'Foto' });
+    if (file.type?.startsWith('image/')) {
+      const id = makeLocalId('photo');
+      existing.push({ id, file, name: file.name || 'Foto' });
+      saveOne(db, 'photos', { id, kind: queue === routePhotoQueue ? 'route' : queue === taskPhotoQueue ? 'task' : 'waste', ownerId: String(ownerId), name: file.name || 'Foto', type: file.type || 'image/jpeg', blob: file, createdAt: new Date().toISOString(), status: 'pending' }).catch(() => showToast('Foto adicionada, mas não foi possível preservar a fila neste aparelho.'));
+    }
   }
   if (existing.length) queue.set(ownerId, existing);
+}
+
+async function loadPendingPhotos() {
+  const records = await getAll(db, 'photos');
+  for (const record of records.filter(item => item.status !== 'shared' && item.blob)) {
+    const file = typeof File === 'function' ? new File([record.blob], record.name || 'Foto', { type: record.type || record.blob.type || 'image/jpeg' }) : record.blob;
+    const target = record.kind === 'route' ? routePhotoQueue : record.kind === 'task' ? taskPhotoQueue : wastePhotoQueue;
+    const current = target.get(record.ownerId) || [];
+    if (!current.some(photo => photo.id === record.id)) current.push({ id: record.id, file, name: record.name || 'Foto' });
+    target.set(record.ownerId, current);
+  }
 }
 
 function removeQueuedPhoto(queue, ownerId, photoId) {
   const remaining = (queue.get(ownerId) || []).filter(photo => photo.id !== photoId);
   if (remaining.length) queue.set(ownerId, remaining);
   else queue.delete(ownerId);
+  deleteOne(db, 'photos', photoId).catch(() => {});
+}
+
+async function markPhotosShared(photos, kind, ownerId) {
+  await Promise.all(photos.map(photo => saveOne(db, 'photos', { id: photo.id, kind, ownerId: String(ownerId), name: photo.name, type: photo.file.type || 'image/jpeg', blob: photo.file, createdAt: new Date().toISOString(), sharedAt: new Date().toISOString(), status: 'shared' }).catch(() => {})));
+}
+
+async function shareQueuedPhoto(queue, kind, ownerId, photoId) {
+  const photo = (queue.get(ownerId) || []).find(item => item.id === photoId);
+  if (!photo) return;
+  const key = kind === 'route' ? `route:${routeFilter}` : kind === 'task' ? `task:${ownerId}` : `launch:${activeLaunchCategory}`;
+  const fallback = kind === 'route' ? routeShareText(routeFilter) : kind === 'task' ? `Tarefa ${ownerId}✅` : 'Desperdício✅';
+  const result = await shareFiles([photo.file], photoCaptionValue(key, fallback));
+  if (!result.shared) { if (!result.cancelled) showToast('Não foi possível compartilhar esta foto. Use ↓ para baixar.'); return; }
+  await markPhotosShared([photo], kind, kind === 'route' ? routeFilter : ownerId);
+  const remaining = (queue.get(ownerId) || []).filter(item => item.id !== photoId);
+  if (remaining.length) queue.set(ownerId, remaining); else queue.delete(ownerId);
+  if (kind === 'route') renderRoutes(); else if (kind === 'task') renderTasks(); else renderLaunches();
 }
 
 function bindPhotoQueueActions(queue, kind, rerender = null) {
@@ -997,6 +1050,7 @@ function bindPhotoQueueActions(queue, kind, rerender = null) {
     const photo = (queue.get(button.dataset[`${kind}PhotoDownload`]) || []).find(item => item.id === button.dataset.photoId);
     if (photo) downloadFile(photo.file);
   }));
+  document.querySelectorAll(`[data-${kind}-photo-share]`).forEach(button => button.addEventListener('click', () => shareQueuedPhoto(queue, kind, button.dataset[`${kind}PhotoShare`], button.dataset.photoId)));
 }
 
 async function shareRoutePhotos(area) {
@@ -1008,11 +1062,26 @@ async function shareRoutePhotos(area) {
   if (!await persistPhotoCaptionBeforeShare(key, caption)) return;
   const result = await shareFiles(photos.map(photo => photo.file), caption);
   if (result.shared) {
+    await markPhotosShared(photos, 'route', area);
     for (const item of items) routePhotoQueue.delete(item.id);
     showToast('Compartilhamento aberto. Escolha o WhatsApp e o grupo.');
     renderRoutes();
   } else if (result.cancelled) showToast('Compartilhamento cancelado; as fotos continuam na lista.');
   else showToast('Não foi possível compartilhar em lote. Use ↓ para baixar fotos individualmente; a lista foi mantida.');
+}
+
+async function shareRoutePhotoHistory(area) {
+  const records = (await getAll(db, 'photos')).filter(item => item.kind === 'route' && item.ownerId === area && item.status === 'shared' && item.blob);
+  if (!records.length) return;
+  const files = records.map(record => typeof File === 'function' ? new File([record.blob], record.name || 'Foto', { type: record.type || 'image/jpeg' }) : record.blob);
+  const result = await shareFiles(files, routeShareText(area));
+  if (result.shared) showToast('Histórico reaberto para reenvio manual.');
+  else if (!result.cancelled) showToast('Não foi possível reabrir o histórico em lote.');
+}
+
+function routePhotoHistoryMarkup(history, area) {
+  const count = history.filter(item => item.kind === 'route' && item.ownerId === area && item.status === 'shared').length;
+  return count ? `<details class="card photo-history"><summary>Histórico de fotos da rota · ${count}</summary><p>Fotos já compartilhadas ficam separadas da rota atual.</p><button type="button" class="secondary small-button" data-route-photo-history="${esc(area)}">Reenviar histórico</button></details>` : '';
 }
 
 async function renderRoutes() {
@@ -1023,7 +1092,8 @@ async function renderRoutes() {
   }
   await loadCategories();
   const allRoutes = (await getAll(db, 'routes')).map(normalizeRouteItem);
-  const visible = filterRouteItems(allRoutes, routeFilter).filter(item => matchesSearch(`${item.name} ${item.locationDetail || ''} ${item.note || ''}`, routeSearch));
+  const photoHistory = await getAll(db, 'photos');
+  const visible = filterRouteItems(allRoutes, routeFilter);
   let runs = [];
   let currentRun = null;
   if (routeFilter !== ALL_AREAS) {
@@ -1032,7 +1102,7 @@ async function renderRoutes() {
     currentRun = runs.find(run => run.id === currentRun.id) || currentRun;
   }
   const filters = `<div class="route-filter" aria-label="Filtros de rota">${routeCategories.map(category => `<button type="button" data-route-filter="${esc(category)}" class="${routeFilter === category ? 'selected' : ''}">${esc(category)}</button>`).join('')}<button type="button" data-route-filter="${ALL_AREAS}" class="${routeFilter === ALL_AREAS ? 'selected' : ''}">Todos</button></div>`;
-  const runControls = routeFilter === ALL_AREAS ? '<div class="run-hint">Escolha uma área para marcar uma rodada.</div>' : `<div class="run-controls"><select id="routeRunSelect" aria-label="Rodada">${runs.map((run, index) => `<option value="${esc(run.id)}" ${run.id === currentRun?.id ? 'selected' : ''}>${esc(run.label || `Rodada ${index + 1}`)} · ${shortTimeLabel(run.createdAt)}</option>`).join('')}</select><button type="button" id="newRouteRun" class="secondary small-button">Nova rodada</button></div>`;
+  const runControls = '';
   const pendingCount = routeFilter === ALL_AREAS ? 0 : visible.reduce((sum, item) => sum + (routePhotoQueue.get(item.id)?.length || 0), 0);
   const shareButton = routeFilter === ALL_AREAS ? '' : `<button type="button" id="shareRoutePhotos" class="secondary share-button" ${pendingCount ? '' : 'disabled'}>Compartilhar fotos${pendingCount ? ` (${pendingCount})` : ''}</button>`;
   const captionEditor = routeFilter !== ALL_AREAS && pendingCount ? photoCaptionMarkup(`route:${routeFilter}`, routeShareText(routeFilter)) : '';
@@ -1053,8 +1123,7 @@ async function renderRoutes() {
     }).join('');
     return `<section class="route-area-group"><h2>${esc(area)}</h2><div class="route-area-items">${cards}</div></section>`;
   }).join('');
-  const search = `<label class="search-field"><span>Buscar nesta rota</span><input id="routeSearch" type="search" inputmode="search" placeholder="Nome, local ou observação" value="${esc(routeSearch)}"></label>`;
-  main.innerHTML = `${pageHeading('Quadro de Validade')}${filters}${search}${runControls}<div class="route-share-row">${shareButton}</div>${captionEditor}${categoryManagerMarkup()}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><details id="routeEditor" class="card editor-card"><summary>Adicionar itens</summary>${routeFormMarkup()}</details>`;
+  main.innerHTML = `${pageHeading('Quadro de Validade')}${filters}${runControls}<div class="route-share-row">${shareButton}</div>${captionEditor}${routeFilter === ALL_AREAS ? '' : routePhotoHistoryMarkup(photoHistory, routeFilter)}${categoryManagerMarkup()}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><details id="routeEditor" class="card editor-card"><summary>Adicionar itens</summary>${routeFormMarkup()}</details>`;
   bindDynamicNameRows(document.querySelector('[data-route-name-list]'), routeBatchNameRow);
   bindViewButtons();
   bindPhotoCaptionEditors();
@@ -1062,20 +1131,6 @@ async function renderRoutes() {
     routeFilter = button.dataset.routeFilter;
     renderRoutes();
   }));
-  document.querySelector('#routeSearch')?.addEventListener('input', event => {
-    routeSearch = event.target.value;
-    document.querySelectorAll('[data-route-card]').forEach(card => { card.hidden = !matchesSearch(card.dataset.searchText, routeSearch); });
-  });
-  document.querySelector('#routeRunSelect')?.addEventListener('change', async event => {
-    await saveShift({ routeRunSelection: { ...(activeShift.routeRunSelection || {}), [routeFilter]: event.target.value } });
-    renderRoutes();
-  });
-  document.querySelector('#newRouteRun')?.addEventListener('click', async () => {
-    const areaRuns = (activeShift.routeRuns || []).filter(run => run.area === routeFilter);
-    const run = { id: makeLocalId('run'), area: routeFilter, label: `Rodada ${areaRuns.length + 1}`, createdAt: new Date().toISOString(), checks: {} };
-    await saveShift({ routeRuns: [...(activeShift.routeRuns || []), run], routeRunSelection: { ...(activeShift.routeRunSelection || {}), [routeFilter]: run.id } });
-    renderRoutes();
-  });
   document.querySelectorAll('[data-route-check]').forEach(input => input.addEventListener('change', async () => {
     if (!currentRun || routeFilter === ALL_AREAS) return;
     const checks = { ...(currentRun.checks || {}), [input.dataset.routeCheck]: { checked: input.checked, status: input.checked ? 'ok' : 'pending', updatedAt: new Date().toISOString() } };
@@ -1091,6 +1146,7 @@ async function renderRoutes() {
   }));
   bindPhotoQueueActions(routePhotoQueue, 'route');
   document.querySelector('#shareRoutePhotos')?.addEventListener('click', () => shareRoutePhotos(routeFilter));
+  document.querySelector('[data-route-photo-history]')?.addEventListener('click', () => shareRoutePhotoHistory(routeFilter));
   document.querySelectorAll('[data-route-edit]').forEach(button => button.addEventListener('click', () => editRoute(button.dataset.routeEdit)));
   document.querySelectorAll('[data-route-up],[data-route-down]').forEach(button => button.addEventListener('click', () => moveRoute(button.dataset.routeUp || button.dataset.routeDown, button.hasAttribute('data-route-up') ? -1 : 1)));
   document.querySelector('#routeForm')?.addEventListener('submit', addRoute);
@@ -1209,7 +1265,7 @@ async function renderTasks() {
     return;
   }
   const allTasks = (await getAll(db, 'tasks')).filter(task => task.active !== false).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.title).localeCompare(String(b.title), 'pt-BR'));
-  const tasks = allTasks.filter(task => (taskFilter === 'all' || normalizeTaskCategory(task) === taskFilter) && matchesSearch(`${task.title} ${task.note || ''}`, taskSearch));
+  const tasks = allTasks.filter(task => taskFilter === 'all' || normalizeTaskCategory(task) === taskFilter);
   const progress = activeShift.taskProgress || {};
   const categories = taskFilter === 'all' ? TASK_CATEGORIES.filter(category => tasks.some(task => normalizeTaskCategory(task) === category)) : [taskFilter];
   const groups = categories.map(category => {
@@ -1223,16 +1279,11 @@ async function renderTasks() {
     return `<section class="task-category-group"><h2>${esc(category)}</h2><div class="task-category-list" data-task-category-list data-task-group="${esc(category)}">${cards}</div></section>`;
   }).join('');
   const filters = `<div class="task-filter" aria-label="Filtrar tarefas">${['all', ...TASK_CATEGORIES].map(category => `<button type="button" data-task-filter="${esc(category)}" class="${taskFilter === category ? 'selected' : ''}" aria-pressed="${taskFilter === category}">${category === 'all' ? 'Todas' : esc(category)}</button>`).join('')}</div>`;
-  const search = `<label class="search-field"><span>Buscar tarefas</span><input id="taskSearch" type="search" inputmode="search" placeholder="Nome ou observação" value="${esc(taskSearch)}"></label>`;
-  main.innerHTML = `${pageHeading('Tarefas')}${filters}${search}<p class="drag-hint">Segure a alça ↕ e arraste para reordenar dentro da categoria.</p><div class="task-list">${groups || '<div class="empty">Nenhuma tarefa nesta categoria.</div>'}</div><details id="taskEditor" class="card editor-card"><summary>Adicionar tarefa</summary>${taskFormMarkup()}</details>`;
+  main.innerHTML = `${pageHeading('Tarefas')}${filters}<p class="drag-hint">Segure a alça ↕ e arraste para reordenar dentro da categoria.</p><div class="task-list">${groups || '<div class="empty">Nenhuma tarefa nesta categoria.</div>'}</div><details id="taskEditor" class="card editor-card"><summary>Adicionar tarefa</summary>${taskFormMarkup()}</details>`;
   bindDynamicNameRows(document.querySelector('[data-mission-name-list]'), missionBatchRowMarkup);
   document.querySelectorAll('[data-task-category-list]').forEach(list => bindTaskReordering(list));
   document.querySelector('#taskForm').addEventListener('submit', addTask);
   document.querySelectorAll('[data-task-filter]').forEach(button => button.addEventListener('click', () => { taskFilter = button.dataset.taskFilter; renderTasks(); }));
-  document.querySelector('#taskSearch')?.addEventListener('input', event => {
-    taskSearch = event.target.value;
-    document.querySelectorAll('[data-task-card]').forEach(card => { card.hidden = !matchesSearch(card.dataset.searchText, taskSearch); });
-  });
   document.querySelectorAll('[data-task-check]').forEach(input => input.addEventListener('change', () => setTaskDone(input.dataset.taskCheck, input.checked, input)));
   document.querySelectorAll('[data-task-photo]').forEach(input => input.addEventListener('change', () => {
     appendPhotos(taskPhotoQueue, input.dataset.taskPhoto, input.files);
@@ -1359,6 +1410,7 @@ async function shareTaskPhotos(taskId) {
   if (!await persistPhotoCaptionBeforeShare(key, caption)) return;
   const result = await shareFiles(photos.map(photo => photo.file), caption);
   if (result.shared) {
+    await markPhotosShared(photos, 'task', taskId);
     taskPhotoQueue.delete(taskId);
     showToast('Compartilhamento aberto. Escolha o WhatsApp e o grupo.');
     renderTasks();
@@ -1467,6 +1519,7 @@ async function start() {
     await loadReportTemplate();
     await loadTheme();
     await loadActiveShift();
+    await loadPendingPhotos();
     document.querySelectorAll('.nav-button').forEach(button => button.addEventListener('click', () => navTo(button.dataset.view)));
     bindTopMenu();
     bindThemeToggle();

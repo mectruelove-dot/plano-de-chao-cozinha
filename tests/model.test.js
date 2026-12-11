@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLaunchBatch, createShiftRecord, filterRouteItems, HOUR_BLOCKS, isCopyableTaskNote, localDateISO, matchesSearch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeRouteItem, normalizeTaskCategory, validateBackupShape } from '../src/model.js';
+import { createLaunchBatch, createShiftRecord, filterRouteItems, HOUR_BLOCKS, isCopyableTaskNote, localDateISO, matchesSearch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeRouteItem, normalizeTaskCategory, normalizeDoubleCheckEntry, validateBackupShape } from '../src/model.js';
+import { DRY_STOCK_CHECK_ITEMS } from '../src/data.js';
 import { DEFAULT_LAUNCH_CONFIG } from '../src/data.js';
 
 test('mantém dois plantões distintos na mesma data e inicializa campos de projeção e lançamentos', () => {
@@ -125,4 +126,17 @@ test('aceita backup v1 antigo e backup v2 com configurações', () => {
   assert.equal(validateBackupShape({ app: 'plano-chao-cozinha', schemaVersion: 2, data: { shifts: [], routes: [], tasks: [], settings: [] } }), true);
   assert.equal(validateBackupShape({ app: 'plano-chao-cozinha', schemaVersion: 2, data: { shifts: [], routes: [], tasks: [] } }), false);
   assert.equal(validateBackupShape({ app: 'outro-app', schemaVersion: 1, data: { shifts: [], routes: [], tasks: [] } }), false);
+});
+
+test('mantém a lista de estoque seco na ordem operacional do quadro', () => {
+  assert.equal(DRY_STOCK_CHECK_ITEMS[0], 'ARROZ');
+  assert.equal(DRY_STOCK_CHECK_ITEMS[1], 'AMENDOIM');
+  assert.equal(DRY_STOCK_CHECK_ITEMS.at(-1), 'XAPORE MACADÂMIA');
+  assert.equal(new Set(DRY_STOCK_CHECK_ITEMS).size, DRY_STOCK_CHECK_ITEMS.length);
+});
+
+test('normaliza uma dupla checagem com validade digitada em três partes', () => {
+  assert.deepEqual(normalizeDoubleCheckEntry({ item: ' arroz ', day: '3', month: '7', year: '27', checked: true }), {
+    item: 'ARROZ', day: '03', month: '07', year: '27', checked: true
+  });
 });

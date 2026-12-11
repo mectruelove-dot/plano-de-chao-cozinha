@@ -2,6 +2,25 @@ export const DEFAULT_ROUTE_CATEGORIES = ['Cozinha', 'Balcão', 'Rota de Validade
 
 export const TASK_CATEGORIES = ['SMP', 'Cozinha', 'Balcão', 'Drive-Thru', 'Delivery'];
 
+export const DOUBLE_CHECK_LISTS = {
+  'Estoque seco': [
+    'ARROZ', 'AMENDOIM', 'AZEITE', 'AÇÚCAR', 'ADOÇANTE', 'BATATA DOCE', 'BATATA COM TEMPERO',
+    'BIJU BAUNILHA', 'CAFÉ MOÍDO', 'CAFÉ EM GRÃOS', 'CARNE MOÍDA', 'CASCÃO', 'CASQUINHA',
+    'CASQUINHA BLACK', 'CENOURA COM ERVILHA', 'CEBOLA DESIDRATADA', 'CEBOLA SHOYO',
+    'CEBOLA EMPANADA', 'CHOCOLATE EM PÓ', 'COBERTURA CHOCOLATE', 'COBERTURA MORANGO',
+    'COBERTURA CARAMELO', 'FAROFA', 'FEIJÃO CARIOCA', 'FEIJAO PRETO', 'GORDURA',
+    'KETCHUP BAG', 'KETCHUP POUCH', 'KETCHUP SACHET', 'MC MIX PAÇOCA', 'MILHO', 'MOLHO CBO',
+    'MOLHO TASTY', 'MOLHO BIGMAC', 'MOLHO MAIONESE', 'MOLHO MEQUINESE', 'MOLHO SWEET BARBECUE',
+    'MOLHO NUGGETS BARBECUE', 'MOLHO N RANCH', 'MOLHO NUGGETS CAIPIRA', 'MOLHO NUGGETS AGRIDOCE',
+    'MOLHO CAESER', 'MOSTARDA POUCH', 'MOSTARDA SACHET', 'OVOMALTINE FLOCOS', 'OVOMALTINE ROCKS',
+    'PEPINO', 'SAL PIMENTA', 'SAL CISNE', 'SAL SACHET', 'MAIONESE VERDE', 'VINAGRE', 'XAPORE MACADÂMIA'
+  ],
+  'Câmara de resfriados': [],
+  'Câmara de congelados': []
+};
+
+export const DRY_STOCK_CHECK_ITEMS = DOUBLE_CHECK_LISTS['Estoque seco'];
+
 export const DEFAULT_LAUNCH_CONFIG = {
   categories: [
     { id: 'waste-incomplete', name: 'Desperdício Incompleto', kind: 'waste', supportsPhotos: true, active: true, order: 10 },
