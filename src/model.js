@@ -401,7 +401,27 @@ export function filterRouteItems(items, filter = 'all') {
 
 export function validateBackupShape(backup) {
   const coreLists = ['shifts', 'routes', 'tasks'];
-  if (!backup || backup.app !== 'plano-chao-cozinha' || ![1, 2].includes(backup.schemaVersion) || !backup.data) return false;
+  if (!backup || backup.app !== 'plano-chao-cozinha' || ![1, 2, 3].includes(backup.schemaVersion) || !backup.data) return false;
   if (!coreLists.every(key => Array.isArray(backup.data[key]))) return false;
   return backup.schemaVersion === 1 || Array.isArray(backup.data.settings);
+}
+
+export function summarizeBackupRecords(data = {}) {
+  const stores = ['shifts', 'routes', 'tasks', 'settings', 'photos'];
+  return Object.fromEntries(stores.map(name => {
+    const records = (Array.isArray(data[name]) ? data[name] : []).filter(record => !(name === 'settings' && record?.id === 'backup-status'));
+    const entries = records.map(record => ({
+      id: String(record?.id ?? ''),
+      updatedAt: String(record?.updatedAt || record?.sharedAt || record?.createdAt || ''),
+      value: name === 'photos' ? `${record?.name || ''}|${record?.type || ''}|${record?.blob?.size || 0}` : JSON.stringify(record?.value ?? '')
+    })).sort((a, b) => a.id.localeCompare(b.id, 'pt-BR'));
+    return [name, { count: records.length, entries }];
+  }));
+}
+
+export function backupNeedsAttention(status, currentSnapshot) {
+  if (!status?.exportedAt || !status?.confirmedAt || !status.snapshot) return true;
+  const exportedAt = Date.parse(status.exportedAt);
+  const isOld = Number.isFinite(exportedAt) && Date.now() - exportedAt > 7 * 24 * 60 * 60 * 1000;
+  return isOld || JSON.stringify(status.snapshot) !== JSON.stringify(currentSnapshot || {});
 }
