@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLaunchBatch, createShiftRecord, filterRouteItems, HOUR_BLOCKS, isCopyableTaskNote, localDateISO, matchesSearch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeRouteItem, normalizeTaskCategory, normalizeDoubleCheckEntry, reorderWithinCategory, validateBackupShape } from '../src/model.js';
+import { backupNeedsAttention, createLaunchBatch, createShiftRecord, filterRouteItems, HOUR_BLOCKS, isCopyableTaskNote, localDateISO, matchesSearch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeRouteItem, normalizeTaskCategory, normalizeDoubleCheckEntry, previousWeekThursdayISO, reorderWithinCategory, summarizeBackupRecords, validateBackupShape } from '../src/model.js';
 import { DRY_STOCK_CHECK_ITEMS } from '../src/data.js';
 import { DEFAULT_LAUNCH_CONFIG } from '../src/data.js';
 
@@ -26,6 +26,11 @@ test('gera as 24 faixas horárias, incluindo a virada da meia-noite', () => {
 
 test('converte data local em ISO sem deslocar dia por fuso UTC', () => {
   assert.equal(localDateISO(new Date(2026, 11, 8, 0, 5)), '2026-12-08');
+});
+
+test('calcula a quinta-feira da semana anterior, preservando a semana -1', () => {
+  assert.equal(previousWeekThursdayISO(new Date(2026, 11, 11, 12)), '2026-12-03');
+  assert.equal(previousWeekThursdayISO(new Date(2026, 11, 10, 12)), '2026-12-03');
 });
 
 test('converte áreas legadas e preserva o local detalhado de Câmara', () => {
@@ -134,6 +139,14 @@ test('aceita backup v1 antigo e backup v2 com configurações', () => {
   assert.equal(validateBackupShape({ app: 'plano-chao-cozinha', schemaVersion: 2, data: { shifts: [], routes: [], tasks: [], settings: [] } }), true);
   assert.equal(validateBackupShape({ app: 'plano-chao-cozinha', schemaVersion: 2, data: { shifts: [], routes: [], tasks: [] } }), false);
   assert.equal(validateBackupShape({ app: 'outro-app', schemaVersion: 1, data: { shifts: [], routes: [], tasks: [] } }), false);
+});
+
+test('identifica backup ausente, não confirmado e alterações desde o último backup', () => {
+  const snapshot = summarizeBackupRecords({ shifts: [{ id: 's', updatedAt: '2026-12-11T10:00:00.000Z' }], photos: [] });
+  assert.equal(backupNeedsAttention(null, snapshot), true);
+  assert.equal(backupNeedsAttention({ exportedAt: '2026-12-11T10:00:00.000Z' }, snapshot), true);
+  assert.equal(backupNeedsAttention({ exportedAt: '2026-12-11T10:00:00.000Z', confirmedAt: '2026-12-11T10:01:00.000Z', snapshot }, snapshot), false);
+  assert.equal(backupNeedsAttention({ exportedAt: '2026-12-11T10:00:00.000Z', confirmedAt: '2026-12-11T10:01:00.000Z', snapshot }, summarizeBackupRecords({ shifts: [{ id: 's', updatedAt: '2026-12-11T10:02:00.000Z' }], photos: [] })), true);
 });
 
 test('mantém a lista de estoque seco na ordem operacional do quadro', () => {
