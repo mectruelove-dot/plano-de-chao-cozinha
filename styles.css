@@ -291,6 +291,32 @@ button:disabled { cursor: default; opacity: .48; }
 }
 .shortcut-list .summary-link::after { display: none; }
 
+.double-check-card h2 { margin-bottom: 2px; }
+.double-check-tabs { display: flex; gap: 6px; overflow-x: auto; margin: 10px -2px 8px; padding: 2px; }
+.double-check-tabs button { white-space: nowrap; border: 1px solid var(--line); border-radius: 99px; background: var(--paper); color: var(--ink); padding: 7px 9px; font-size: 10px; font-weight: 750; }
+.double-check-tabs button.selected { background: var(--ink); color: var(--cream); }
+.double-check-head, .double-check-row { display: grid; grid-template-columns: minmax(0, 1fr) 42px 42px 42px 34px; gap: 4px; align-items: center; }
+.double-check-head { color: var(--muted); font-size: 9px; font-weight: 750; padding: 0 4px 5px; text-align: center; }
+.double-check-head span:first-child { text-align: left; }
+.double-check-list { display: grid; gap: 3px; max-height: 58vh; overflow: auto; }
+.double-check-row { min-height: 34px; padding: 3px 4px; border-top: 1px solid var(--line); }
+.double-check-item { min-width: 0; overflow-wrap: anywhere; font-size: 10px; font-weight: 700; }
+.double-check-date { width: 100%; min-height: 30px; padding: 3px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); color: var(--ink); text-align: center; font-size: 12px; }
+.double-check-ok { display: grid; place-items: center; }
+.double-check-ok input { width: 19px; height: 19px; accent-color: var(--green); }
+.projection-area-grid, .projection-area-forms { display: grid; gap: 7px; }
+.projection-area { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; padding: 9px 10px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.projection-area strong { font-size: 12px; }
+.projection-area span { color: var(--muted); font-size: 11px; font-weight: 750; }
+.projection-area small { grid-column: 1 / -1; color: var(--muted); font-size: 10px; }
+.projection-area-form { display: grid; grid-template-columns: minmax(84px, 1fr) 88px 54px 62px 68px; gap: 5px; align-items: center; }
+.projection-area-form strong { font-size: 11px; }
+.projection-area-form input, .projection-area-form select { width: 100%; min-width: 0; min-height: 38px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); color: var(--ink); padding: 6px; font-size: 12px; }
+@media (max-width: 390px) {
+  .projection-area-form { grid-template-columns: minmax(74px, 1fr) 76px 48px 54px 60px; gap: 3px; }
+  .projection-area-form input, .projection-area-form select { font-size: 11px; padding: 4px; }
+}
+
 
 /* Visual refresh: interface operacional com linguagem nativa e leitura rápida. */
 :root {
@@ -417,4 +443,49 @@ button:active, .nav-button:active, .summary-link:active, .route-card:active, .ta
 .quick-actions > * { flex: 1 1 28%; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}
+
+:root[data-theme="dark"] .field label,
+:root[data-theme="dark"] .fieldset-clean legend,
+:root[data-theme="dark"] .photo-caption-editor label,
+:root[data-theme="dark"] .task-option,
+:root[data-theme="dark"] .report-section .field > span,
+:root[data-theme="dark"] .report-template-editor .field > span,
+:root[data-theme="dark"] .report-template-section .field > span,
+:root[data-theme="dark"] .batch-name-row label,
+:root[data-theme="dark"] .report-include-toggle { color: var(--ink); }
+:root[data-theme="dark"] .field input,
+:root[data-theme="dark"] .field select,
+:root[data-theme="dark"] .field textarea,
+:root[data-theme="dark"] .photo-caption-editor textarea,
+:root[data-theme="dark"] .batch-name-row input,
+:root[data-theme="dark"] .qty-stepper input { background: var(--paper); color: var(--ink); border-color: var(--line); }
+:root[data-theme="dark"] .photo-caption-editor,
+:root[data-theme="dark"] .report-template-section,
+:root[data-theme="dark"] .report-template-field-row { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+:root[data-theme="dark"] .secondary { background: #4d3035; color: #ffd9dd; }
+:root[data-theme="dark"] .quiet,
+:root[data-theme="dark"] .icon-button,
+:root[data-theme="dark"] .task-drag-handle { background: #353535; color: var(--ink); }
+:root[data-theme="dark"] .danger { background: #4b2926; color: #ffd2cd; }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] .field label,
+  :root[data-theme="system"] .fieldset-clean legend,
+  :root[data-theme="system"] .photo-caption-editor label,
+  :root[data-theme="system"] .task-option,
+  :root[data-theme="system"] .report-section .field > span,
+  :root[data-theme="system"] .report-template-editor .field > span,
+  :root[data-theme="system"] .report-template-section .field > span,
+  :root[data-theme="system"] .batch-name-row label,
+  :root[data-theme="system"] .report-include-toggle { color: var(--ink); }
+  :root[data-theme="system"] .field input,
+  :root[data-theme="system"] .field select,
+  :root[data-theme="system"] .field textarea,
+  :root[data-theme="system"] .photo-caption-editor textarea,
+  :root[data-theme="system"] .batch-name-row input,
+  :root[data-theme="system"] .qty-stepper input { background: var(--paper); color: var(--ink); border-color: var(--line); }
+  :root[data-theme="system"] .secondary { background: #4d3035; color: #ffd9dd; }
+  :root[data-theme="system"] .quiet,
+  :root[data-theme="system"] .icon-button,
+  :root[data-theme="system"] .task-drag-handle { background: #353535; color: var(--ink); }
 }
