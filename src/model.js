@@ -6,14 +6,26 @@ export const HOUR_BLOCKS = Array.from({ length: 24 }, (_, hour) => {
 
 export function normalizeDoubleCheckEntry(entry = {}) {
   const pad = value => String(value ?? '').trim().replace(/\D/g, '').slice(0, 2).padStart(2, '0');
-  return {
+  const rawDate = String(entry.date ?? '').trim();
+  const dateDigits = rawDate.includes('/')
+    ? rawDate.split('/').map(value => pad(value)).join('').slice(0, 6)
+    : rawDate.replace(/\D/g, '').slice(0, 6);
+  const hasLegacyParts = entry.day != null || entry.month != null || entry.year != null;
+  const legacyDigits = [entry.day, entry.month, entry.year].map(value => pad(value)).join('');
+  const digits = hasLegacyParts && dateDigits.length < 6 ? legacyDigits : (dateDigits || legacyDigits);
+  const day = digits.slice(0, 2);
+  const month = digits.slice(2, 4);
+  const year = digits.slice(4, 6);
+  const normalized = {
     ...entry,
     item: String(entry.item || '').trim().toLocaleUpperCase('pt-BR'),
-    day: pad(entry.day),
-    month: pad(entry.month),
-    year: String(entry.year ?? '').trim().replace(/\D/g, '').slice(0, 2),
-    checked: entry.checked === true
+    day: day || '00',
+    month: month || '00',
+    year,
+    checked: digits.length === 6 || entry.checked === true
   };
+  if (!hasLegacyParts || rawDate) normalized.date = digits.length ? [day, month, year].filter(Boolean).join('/') : '';
+  return normalized;
 }
 
 export const TASK_CATEGORIES = ['SMP', 'Cozinha', 'Balcão', 'Drive-Thru', 'Delivery'];
@@ -46,6 +58,15 @@ export function normalizeRouteItem(item = {}) {
 
 export function normalizeTaskCategory(task = {}) {
   return TASK_CATEGORIES.includes(task.category) ? task.category : 'Cozinha';
+}
+
+export function reorderWithinCategory(tasks = [], id, delta) {
+  const list = [...tasks];
+  const index = list.findIndex(task => task.id === id);
+  const nextIndex = index + Number(delta || 0);
+  if (index < 0 || nextIndex < 0 || nextIndex >= list.length) return list;
+  [list[index], list[nextIndex]] = [list[nextIndex], list[index]];
+  return list;
 }
 
 export function matchesSearch(value, query) {

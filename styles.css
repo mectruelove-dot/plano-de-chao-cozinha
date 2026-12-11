@@ -429,7 +429,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 
 /* Usabilidade móvel: busca local, toque imediato e áreas seguras. */
-html, body { overscroll-behavior: none; }
+body { overscroll-behavior-x: none; }
 button, a, [role="button"], input[type="checkbox"], label { touch-action: manipulation; }
 button, [role="button"], .nav-button, .launch-preset-chip, .route-toggle, .task-check-row { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 input, textarea, select { font-size: 16px; }
@@ -441,6 +441,9 @@ button:active, .nav-button:active, .summary-link:active, .route-card:active, .ta
 [data-route-card][hidden], [data-task-card][hidden] { display: none; }
 .quick-actions { margin-top: 2px; }
 .quick-actions > * { flex: 1 1 28%; }
+.previous-thursday-card { display: grid; gap: 3px; margin-top: 10px; }
+.previous-thursday-card strong { font-size: 15px; }
+.previous-thursday-card time { color: var(--muted); font-size: 13px; text-transform: capitalize; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
@@ -488,4 +491,33 @@ button:active, .nav-button:active, .summary-link:active, .route-card:active, .ta
   :root[data-theme="system"] .quiet,
   :root[data-theme="system"] .icon-button,
   :root[data-theme="system"] .task-drag-handle { background: #353535; color: var(--ink); }
+}
+
+/* Ajustes finais: vermelho reservado para perigo, ações principais em azul neutro. */
+:root {
+  --accent: #315f8f;
+  --accent-dark: #244a70;
+  --accent-soft: #eaf1f8;
+}
+:root[data-theme="dark"] { --accent: #8db9e5; --accent-dark: #b9d7f2; --accent-soft: #26384a; }
+@media (prefers-color-scheme: dark) { :root[data-theme="system"] { --accent: #8db9e5; --accent-dark: #b9d7f2; --accent-soft: #26384a; } }
+.primary { background: var(--accent); }
+.primary:hover { background: var(--accent-dark); }
+.secondary { background: var(--accent-soft); color: var(--accent-dark); }
+.route-filter button.selected, .task-filter button.selected, .launch-tabs button.selected { background: var(--accent); border-color: var(--accent); }
+.nav-button.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.projection-summary { border-left-color: var(--accent); }
+.task-order-actions { display: flex; gap: 5px; flex: 0 0 auto; }
+.task-order-actions .icon-button { min-width: 38px; min-height: 36px; padding: 5px; font-size: 18px; }
+.route-photo-actions, .photo-history-actions { display: flex; flex-wrap: wrap; gap: 7px; width: 100%; }
+.route-photo-actions > *, .photo-history-actions > * { flex: 1 1 140px; }
+.double-check-head, .double-check-row { grid-template-columns: minmax(0, 1fr) minmax(110px, 150px); }
+.double-check-date { min-height: 38px; font-size: 14px; }
+.double-check-head span:last-child { text-align: center; }
+.task-drag-handle, .task-card.dragging, .drag-hint { display: none; }
+@media (max-width: 390px) {
+  .projection-area-form { grid-template-columns: minmax(68px, 1fr) 72px 45px 52px 58px; }
+  .projection-area-form input, .projection-area-form select { font-size: 10px; }
+  .double-check-head, .double-check-row { grid-template-columns: minmax(0, 1fr) 116px; }
+  .task-order-actions .icon-button { min-width: 34px; width: 34px; }
 }

@@ -1,6 +1,6 @@
 import { openDatabase, getAll, getOne, saveOne, deleteOne, seedIfEmpty, exportBackup, importBackup } from './db.js';
 import { DEFAULT_LAUNCH_CONFIG, DEFAULT_ROUTE_CATEGORIES, ROUTE_SEED, TASK_CATEGORIES, TASK_SEED, DOUBLE_CHECK_LISTS } from './data.js';
-import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, matchesSearch, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption, DEFAULT_REPORT_TEMPLATE, normalizeReportTemplate, buildReportText, classifyReportMetric, hasInvalidReportMetrics, normalizeDoubleCheckEntry } from './model.js';
+import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, matchesSearch, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, reorderWithinCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption, DEFAULT_REPORT_TEMPLATE, normalizeReportTemplate, buildReportText, classifyReportMetric, hasInvalidReportMetrics, normalizeDoubleCheckEntry } from './model.js';
 import { shareFiles, downloadFile } from './photos.js';
 import { normalizeTheme, nextTheme, themeLabel } from './theme.js';
 
@@ -36,6 +36,13 @@ let themePreference = 'system';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const shiftTypeLabel = type => type === 'day' ? 'Diurno' : 'Noturno';
 const makeLocalId = prefix => `${prefix}-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
+
+function previousThursdayLabel(date = new Date()) {
+  const value = new Date(date);
+  const daysSinceThursday = (value.getDay() + 7 - 4) % 7 || 7;
+  value.setDate(value.getDate() - daysSinceThursday);
+  return value.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+}
 
 function showToast(message) {
   toastEl.textContent = message;
@@ -308,20 +315,32 @@ function doubleCheckMarkup() {
   const entries = doubleCheckEntries(doubleCheckListName);
   const done = entries.filter(entry => entry.checked).length;
   const tabs = Object.keys(DOUBLE_CHECK_LISTS).map(name => `<button type="button" data-double-check-list="${esc(name)}" class="${name === doubleCheckListName ? 'selected' : ''}">${esc(name)}</button>`).join('');
-  const rows = entries.length ? entries.map(entry => `<div class="double-check-row"><span class="double-check-item">${esc(entry.item)}</span><input class="double-check-date" data-double-check-field="day" data-double-check-item="${esc(entry.item)}" inputmode="numeric" maxlength="2" placeholder="dd" value="${esc(entry.day === '00' ? '' : entry.day)}"><input class="double-check-date" data-double-check-field="month" data-double-check-item="${esc(entry.item)}" inputmode="numeric" maxlength="2" placeholder="mm" value="${esc(entry.month === '00' ? '' : entry.month)}"><input class="double-check-date" data-double-check-field="year" data-double-check-item="${esc(entry.item)}" inputmode="numeric" maxlength="2" placeholder="aa" value="${esc(entry.year)}"><label class="double-check-ok"><input type="checkbox" data-double-check-field="checked" data-double-check-item="${esc(entry.item)}" ${entry.checked ? 'checked' : ''} aria-label="Confirmar ${esc(entry.item)}"><span>✓</span></label></div>`).join('') : '<p class="muted-note">Lista reservada para você cadastrar os itens desta câmara.</p>';
-  return `<section class="card double-check-card"><div class="row"><div><h2>Dupla Checagem</h2><p>Validade rápida · ${done}/${entries.length} conferidos</p></div><span class="tag">Missão</span></div><div class="double-check-tabs">${tabs}</div>${entries.length ? '<div class="double-check-head"><span>Produto</span><span>Dia</span><span>Mês</span><span>Ano</span><span>OK</span></div>' : ''}<div class="double-check-list">${rows}</div></section>`;
+  const rows = entries.length ? entries.map(entry => `<div class="double-check-row"><span class="double-check-item">${esc(entry.item)}</span><input class="double-check-date" data-double-check-field="date" data-double-check-item="${esc(entry.item)}" inputmode="numeric" maxlength="8" placeholder="DD/MM/AA" value="${esc(entry.date || '')}" aria-label="Validade de ${esc(entry.item)}"></div>`).join('') : '<p class="muted-note">Lista reservada para você cadastrar os itens desta câmara.</p>';
+  return `<section class="card double-check-card"><div class="row"><div><h2>Dupla Checagem</h2><p>Validade preenchida = conferido · ${done}/${entries.length}</p></div><span class="tag">Missão</span></div><div class="double-check-tabs">${tabs}</div>${entries.length ? '<div class="double-check-head"><span>Produto</span><span>Validade (DD/MM/AA)</span></div>' : ''}<div class="double-check-list">${rows}</div></section>`;
 }
 
 function bindDoubleCheck() {
-  document.querySelectorAll('[data-double-check-list]').forEach(button => button.addEventListener('click', () => { doubleCheckListName = button.dataset.doubleCheckList; renderShift(); }));
-  document.querySelectorAll('[data-double-check-field]').forEach(input => input.addEventListener('change', async () => {
+  document.querySelectorAll('[data-double-check-list]').forEach(button => button.addEventListener('click', () => { doubleCheckListName = button.dataset.doubleCheckList; renderDoubleCheck(); }));
+  document.querySelectorAll('[data-double-check-field]').forEach(input => input.addEventListener('input', async () => {
     const item = input.dataset.doubleCheckItem;
     const list = { ...(activeShift.doubleChecks?.[doubleCheckListName] || {}) };
     const current = normalizeDoubleCheckEntry({ item, ...(list[item] || {}) });
-    list[item] = normalizeDoubleCheckEntry({ ...current, [input.dataset.doubleCheckField]: input.type === 'checkbox' ? input.checked : input.value });
+    const digits = input.value.replace(/\D/g, '').slice(0, 6);
+    input.value = digits.length > 4 ? `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}` : digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits;
+    list[item] = normalizeDoubleCheckEntry({ ...current, date: input.value });
     await saveShift({ doubleChecks: { ...(activeShift.doubleChecks || {}), [doubleCheckListName]: list } });
-    showToast('Dupla checagem salva.');
+    if (input.value.length === 8) showToast('Validade conferida e salva.');
   }));
+}
+
+async function renderDoubleCheck() {
+  if (!activeShift) {
+    main.innerHTML = `${pageHeading('Dupla Checagem')}${noShiftCard()}`;
+    bindViewButtons();
+    return;
+  }
+  main.innerHTML = `${pageHeading('Dupla Checagem')}${doubleCheckMarkup()}`;
+  bindDoubleCheck();
 }
 
 function projectionFormMarkup(projection = {}) {
@@ -372,6 +391,7 @@ function render() {
   else if (currentView === 'launches') renderLaunches();
   else if (currentView === 'routes') renderRoutes();
   else if (currentView === 'tasks') renderTasks();
+  else if (currentView === 'double-check') renderDoubleCheck();
   else if (currentView === 'reports') renderReports();
   else renderHistory();
 }
@@ -646,9 +666,8 @@ async function renderShift() {
   const tasks = (await getAll(db, 'tasks')).filter(task => task.active !== false);
   const taskDone = tasks.filter(task => Number(activeShift.taskProgress?.[task.id]?.count) > 0).length;
   const launchCount = (activeShift.launches || []).length + (activeShift.waste || []).length + (activeShift.breaks || []).length;
-  main.innerHTML = `<section class="card shift-card"><div><strong>${esc(activeShift.title)}</strong><span>${shiftTypeLabel(activeShift.type)}</span></div><div class="action-row quick-actions"><button type="button" class="primary small-button" data-view="routes">Abrir rotas</button><button type="button" class="secondary small-button" data-view="tasks">Ver tarefas</button><button type="button" class="secondary small-button" data-view="launches">Lançar agora</button><button type="button" class="quiet small-button" data-action="new-shift">Novo plantão</button><button type="button" class="quiet small-button" data-action="finish-shift">Encerrar</button></div></section>${projectionFormMarkup(activeShift.projection)}${doubleCheckMarkup()}${quickLinksMarkup({ routeDone, routeTotal: kitchenRoutes.length, taskDone, taskTotal: tasks.length, launchCount })}`;
+  main.innerHTML = `<section class="card shift-card"><div><strong>${esc(activeShift.title)}</strong><span>${shiftTypeLabel(activeShift.type)}</span></div><div class="action-row quick-actions"><button type="button" class="primary small-button" data-view="routes">Abrir rotas</button><button type="button" class="secondary small-button" data-view="tasks">Ver tarefas</button><button type="button" class="secondary small-button" data-view="launches">Lançar agora</button><button type="button" class="quiet small-button" data-action="new-shift">Novo plantão</button><button type="button" class="quiet small-button" data-action="finish-shift">Encerrar</button></div></section><section class="card previous-thursday-card"><span class="muted-note">Referência da semana anterior</span><strong>Quinta-feira passada</strong><time>${esc(previousThursdayLabel())}</time></section>${projectionFormMarkup(activeShift.projection)}${quickLinksMarkup({ routeDone, routeTotal: kitchenRoutes.length, taskDone, taskTotal: tasks.length, launchCount })}`;
   bindProjectionForm();
-  bindDoubleCheck();
   bindShiftActions();
   bindViewButtons();
 }
@@ -990,7 +1009,7 @@ function routeFormMarkup(item = null) {
 function queuedPhotosMarkup(queue, ownerId, kind) {
   const photos = queue.get(ownerId) || [];
   if (!photos.length) return '';
-  return `<div class="photo-list">${photos.map(photo => `<div class="photo-file"><span>${esc(photo.name)}</span><span class="photo-buttons"><button type="button" class="icon-button photo-share-one" data-${kind}-photo-share="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Compartilhar ${esc(photo.name)}">↑</button><button type="button" class="icon-button photo-download" data-${kind}-photo-download="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Baixar ${esc(photo.name)}">↓</button><button type="button" class="icon-button photo-remove" data-${kind}-photo-remove="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Remover ${esc(photo.name)}">×</button></span></div>`).join('')}</div>`;
+  return `<div class="photo-list">${photos.map(photo => `<div class="photo-file"><span>${esc(photo.name)}</span><span class="photo-buttons"><button type="button" class="icon-button photo-download" data-${kind}-photo-download="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Baixar ${esc(photo.name)}">↓</button><button type="button" class="icon-button photo-remove" data-${kind}-photo-remove="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Remover ${esc(photo.name)}">×</button></span></div>`).join('')}</div>`;
 }
 
 function appendPhotos(queue, ownerId, fileList) {
@@ -1024,7 +1043,9 @@ function removeQueuedPhoto(queue, ownerId, photoId) {
 }
 
 async function markPhotosShared(photos, kind, ownerId) {
-  await Promise.all(photos.map(photo => saveOne(db, 'photos', { id: photo.id, kind, ownerId: String(ownerId), name: photo.name, type: photo.file.type || 'image/jpeg', blob: photo.file, createdAt: new Date().toISOString(), sharedAt: new Date().toISOString(), status: 'shared' }).catch(() => {})));
+  const sessionId = makeLocalId('photo-session');
+  const sharedAt = new Date().toISOString();
+  await Promise.all(photos.map(photo => saveOne(db, 'photos', { id: photo.id, kind, ownerId: String(ownerId), name: photo.name, type: photo.file.type || 'image/jpeg', blob: photo.file, createdAt: new Date().toISOString(), sharedAt, sessionId, status: 'shared' }).catch(() => {})));
 }
 
 async function shareQueuedPhoto(queue, kind, ownerId, photoId) {
@@ -1050,7 +1071,6 @@ function bindPhotoQueueActions(queue, kind, rerender = null) {
     const photo = (queue.get(button.dataset[`${kind}PhotoDownload`]) || []).find(item => item.id === button.dataset.photoId);
     if (photo) downloadFile(photo.file);
   }));
-  document.querySelectorAll(`[data-${kind}-photo-share]`).forEach(button => button.addEventListener('click', () => shareQueuedPhoto(queue, kind, button.dataset[`${kind}PhotoShare`], button.dataset.photoId)));
 }
 
 async function shareRoutePhotos(area) {
@@ -1081,7 +1101,24 @@ async function shareRoutePhotoHistory(area) {
 
 function routePhotoHistoryMarkup(history, area) {
   const count = history.filter(item => item.kind === 'route' && item.ownerId === area && item.status === 'shared').length;
-  return count ? `<details class="card photo-history"><summary>Histórico de fotos da rota · ${count}</summary><p>Fotos já compartilhadas ficam separadas da rota atual.</p><button type="button" class="secondary small-button" data-route-photo-history="${esc(area)}">Reenviar histórico</button></details>` : '';
+  return count ? `<details class="card photo-history"><summary>Histórico de fotos da rota · ${count}</summary><p>Fotos já compartilhadas ficam separadas da rota atual.</p><div class="photo-history-actions"><button type="button" class="secondary small-button" data-route-photo-history="${esc(area)}">Reenviar histórico</button><button type="button" class="danger small-button" data-route-photo-clear-history="${esc(area)}">Limpar histórico</button></div></details>` : '';
+}
+
+async function clearRoutePending(area) {
+  const items = filterRouteItems((await getAll(db, 'routes')).map(normalizeRouteItem), area);
+  const ids = items.flatMap(item => (routePhotoQueue.get(item.id) || []).map(photo => photo.id));
+  await Promise.all(ids.map(id => deleteOne(db, 'photos', id).catch(() => {})));
+  for (const item of items) routePhotoQueue.delete(item.id);
+  showToast('Fotos novas removidas. O histórico foi preservado.');
+  renderRoutes();
+}
+
+async function clearRoutePhotoHistory(area) {
+  if (!confirm('Limpar o histórico de fotos desta rota? As fotos novas não serão removidas.')) return;
+  const records = (await getAll(db, 'photos')).filter(item => item.kind === 'route' && item.ownerId === area && item.status === 'shared');
+  await Promise.all(records.map(record => deleteOne(db, 'photos', record.id).catch(() => {})));
+  showToast('Histórico limpo.');
+  renderRoutes();
 }
 
 async function renderRoutes() {
@@ -1104,7 +1141,7 @@ async function renderRoutes() {
   const filters = `<div class="route-filter" aria-label="Filtros de rota">${routeCategories.map(category => `<button type="button" data-route-filter="${esc(category)}" class="${routeFilter === category ? 'selected' : ''}">${esc(category)}</button>`).join('')}<button type="button" data-route-filter="${ALL_AREAS}" class="${routeFilter === ALL_AREAS ? 'selected' : ''}">Todos</button></div>`;
   const runControls = '';
   const pendingCount = routeFilter === ALL_AREAS ? 0 : visible.reduce((sum, item) => sum + (routePhotoQueue.get(item.id)?.length || 0), 0);
-  const shareButton = routeFilter === ALL_AREAS ? '' : `<button type="button" id="shareRoutePhotos" class="secondary share-button" ${pendingCount ? '' : 'disabled'}>Compartilhar fotos${pendingCount ? ` (${pendingCount})` : ''}</button>`;
+  const shareButton = routeFilter === ALL_AREAS ? '' : `<div class="route-photo-actions"><button type="button" id="shareRoutePhotos" class="primary share-button" ${pendingCount ? '' : 'disabled'}>Enviar lote${pendingCount ? ` (${pendingCount})` : ''}</button><button type="button" id="clearRoutePending" class="quiet share-button" ${pendingCount ? '' : 'disabled'}>Limpar novas</button></div>`;
   const captionEditor = routeFilter !== ALL_AREAS && pendingCount ? photoCaptionMarkup(`route:${routeFilter}`, routeShareText(routeFilter)) : '';
   const routeGroups = new Map();
   for (const item of visible) {
@@ -1114,16 +1151,15 @@ async function renderRoutes() {
   }
   const itemCards = [...routeGroups.entries()].map(([area, items]) => {
     const cards = items.map(item => {
-      const index = visible.findIndex(route => route.id === item.id);
       const checked = currentRun?.checks?.[item.id]?.checked === true;
       const details = item.locationDetail || '';
       return `<article class="route-card ${checked ? 'completed' : ''}" data-route-card data-search-text="${esc(`${item.name} ${details} ${item.note || ''}`)}"><div class="route-item-top"><label class="route-toggle"><input type="checkbox" data-route-check="${esc(item.id)}" ${checked ? 'checked' : ''} ${routeFilter === ALL_AREAS ? 'disabled' : ''}><span class="checkmark" aria-hidden="true"></span></label><div class="route-title"><strong>${esc(item.name)}</strong>${details ? `<small>${esc(details)}</small>` : ''}</div></div>
         ${queuedPhotosMarkup(routePhotoQueue, item.id, 'route')}
-        <div class="route-actions"><button type="button" class="quiet small-button" data-route-edit="${esc(item.id)}">Editar</button><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-route-photo="${esc(item.id)}"></label><button type="button" class="icon-button" data-route-up="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para cima" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="icon-button" data-route-down="${esc(item.id)}" aria-label="Mover ${esc(item.name)} para baixo" ${index === visible.length - 1 ? 'disabled' : ''}>↓</button></div></article>`;
+        <div class="route-actions"><button type="button" class="quiet small-button" data-route-edit="${esc(item.id)}">Editar</button><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-route-photo="${esc(item.id)}"></label></div></article>`;
     }).join('');
     return `<section class="route-area-group"><h2>${esc(area)}</h2><div class="route-area-items">${cards}</div></section>`;
   }).join('');
-  main.innerHTML = `${pageHeading('Quadro de Validade')}${filters}${runControls}<div class="route-share-row">${shareButton}</div>${captionEditor}${routeFilter === ALL_AREAS ? '' : routePhotoHistoryMarkup(photoHistory, routeFilter)}${categoryManagerMarkup()}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><details id="routeEditor" class="card editor-card"><summary>Adicionar itens</summary>${routeFormMarkup()}</details>`;
+  main.innerHTML = `${pageHeading('Quadro de Validade')}${filters}${runControls}<div class="route-share-row">${shareButton}</div>${captionEditor}${routeFilter === ALL_AREAS ? '' : routePhotoHistoryMarkup(photoHistory, routeFilter)}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><div class="route-tools">${categoryManagerMarkup()}<details id="routeEditor" class="card editor-card"><summary>Adicionar itens</summary>${routeFormMarkup()}</details></div>`;
   bindDynamicNameRows(document.querySelector('[data-route-name-list]'), routeBatchNameRow);
   bindViewButtons();
   bindPhotoCaptionEditors();
@@ -1147,8 +1183,9 @@ async function renderRoutes() {
   bindPhotoQueueActions(routePhotoQueue, 'route');
   document.querySelector('#shareRoutePhotos')?.addEventListener('click', () => shareRoutePhotos(routeFilter));
   document.querySelector('[data-route-photo-history]')?.addEventListener('click', () => shareRoutePhotoHistory(routeFilter));
+  document.querySelector('[data-route-photo-clear-history]')?.addEventListener('click', () => clearRoutePhotoHistory(routeFilter));
+  document.querySelector('#clearRoutePending')?.addEventListener('click', () => clearRoutePending(routeFilter));
   document.querySelectorAll('[data-route-edit]').forEach(button => button.addEventListener('click', () => editRoute(button.dataset.routeEdit)));
-  document.querySelectorAll('[data-route-up],[data-route-down]').forEach(button => button.addEventListener('click', () => moveRoute(button.dataset.routeUp || button.dataset.routeDown, button.hasAttribute('data-route-up') ? -1 : 1)));
   document.querySelector('#routeForm')?.addEventListener('submit', addRoute);
   document.querySelectorAll('[data-remove-category]').forEach(button => button.addEventListener('click', () => removeCategory(button.dataset.removeCategory)));
   document.querySelector('#categoryForm')?.addEventListener('submit', addCategory);
@@ -1272,16 +1309,16 @@ async function renderTasks() {
     const categoryTasks = tasks.filter(task => normalizeTaskCategory(task) === category);
     const cards = categoryTasks.map(task => {
       const done = Number(progress[task.id]?.count) > 0;
-      return `<article class="task-card ${done ? 'completed' : ''}" data-task-card="${esc(task.id)}" data-search-text="${esc(`${task.title} ${task.note || ''}`)}"><div class="task-card-header"><label class="task-check-row"><input class="task-checkbox" type="checkbox" data-task-check="${esc(task.id)}" ${done ? 'checked' : ''}><span class="checkmark" aria-hidden="true"></span><strong>${esc(task.title)}</strong></label><button type="button" class="task-drag-handle" data-task-drag aria-label="Arrastar ${esc(task.title)} para ordenar">↕</button></div>
+      return `<article class="task-card ${done ? 'completed' : ''}" data-task-card="${esc(task.id)}" data-search-text="${esc(`${task.title} ${task.note || ''}`)}"><div class="task-card-header"><label class="task-check-row"><input class="task-checkbox" type="checkbox" data-task-check="${esc(task.id)}" ${done ? 'checked' : ''}><span class="checkmark" aria-hidden="true"></span><strong>${esc(task.title)}</strong></label><span class="task-order-actions"><button type="button" class="icon-button" data-task-move="${esc(task.id)}" data-delta="-1" aria-label="Mover ${esc(task.title)} para cima">↑</button><button type="button" class="icon-button" data-task-move="${esc(task.id)}" data-delta="1" aria-label="Mover ${esc(task.title)} para baixo">↓</button></span></div>
         ${task.note ? `<p class="task-note">${esc(task.note)}</p>${isCopyableTaskNote(task) ? `<div class="task-note-actions"><button type="button" class="secondary small-button copy-note-button" data-task-copy="${esc(task.id)}">Copiar observação</button></div>` : ''}` : ''}${queuedPhotosMarkup(taskPhotoQueue, task.id, 'task')}${taskPhotoQueue.get(task.id)?.length ? photoCaptionMarkup(`task:${task.id}`, `Tarefa ${task.title}✅`) : ''}
         <div class="task-actions"><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-task-photo="${esc(task.id)}"></label>${taskPhotoShareButton(task.id)}<button type="button" class="quiet small-button" data-task-edit="${esc(task.id)}">Editar</button><button type="button" class="danger small-button" data-task-delete="${esc(task.id)}">Remover</button></div></article>`;
     }).join('');
     return `<section class="task-category-group"><h2>${esc(category)}</h2><div class="task-category-list" data-task-category-list data-task-group="${esc(category)}">${cards}</div></section>`;
   }).join('');
   const filters = `<div class="task-filter" aria-label="Filtrar tarefas">${['all', ...TASK_CATEGORIES].map(category => `<button type="button" data-task-filter="${esc(category)}" class="${taskFilter === category ? 'selected' : ''}" aria-pressed="${taskFilter === category}">${category === 'all' ? 'Todas' : esc(category)}</button>`).join('')}</div>`;
-  main.innerHTML = `${pageHeading('Tarefas')}${filters}<p class="drag-hint">Segure a alça ↕ e arraste para reordenar dentro da categoria.</p><div class="task-list">${groups || '<div class="empty">Nenhuma tarefa nesta categoria.</div>'}</div><details id="taskEditor" class="card editor-card"><summary>Adicionar tarefa</summary>${taskFormMarkup()}</details>`;
+  main.innerHTML = `${pageHeading('Tarefas')}${filters}<p class="drag-hint">Use ↑ e ↓ para ordenar dentro da categoria.</p><div class="task-list">${groups || '<div class="empty">Nenhuma tarefa nesta categoria.</div>'}</div><details id="taskEditor" class="card editor-card"><summary>Adicionar tarefa</summary>${taskFormMarkup()}</details>`;
   bindDynamicNameRows(document.querySelector('[data-mission-name-list]'), missionBatchRowMarkup);
-  document.querySelectorAll('[data-task-category-list]').forEach(list => bindTaskReordering(list));
+  document.querySelectorAll('[data-task-move]').forEach(button => button.addEventListener('click', () => moveTaskWithinCategory(button.dataset.taskMove, Number(button.dataset.delta))));
   document.querySelector('#taskForm').addEventListener('submit', addTask);
   document.querySelectorAll('[data-task-filter]').forEach(button => button.addEventListener('click', () => { taskFilter = button.dataset.taskFilter; renderTasks(); }));
   document.querySelectorAll('[data-task-check]').forEach(input => input.addEventListener('change', () => setTaskDone(input.dataset.taskCheck, input.checked, input)));
@@ -1306,51 +1343,17 @@ async function setTaskDone(id, checked, input = null) {
   showToast(checked ? 'Tarefa concluída.' : 'Tarefa reaberta.');
 }
 
-function bindTaskReordering(list) {
-  if (!list) return;
-  let draggedCard = null;
-  let activeHandle = null;
-  let moved = false;
-  const finishDrag = async () => {
-    if (!draggedCard) return;
-    draggedCard.classList.remove('dragging');
-    draggedCard = null;
-    activeHandle = null;
-    if (!moved) return;
-    const cards = [...list.querySelectorAll('[data-task-card]')];
-    const storedTasks = await getAll(db, 'tasks');
-    const taskById = new Map(storedTasks.map(task => [task.id, task]));
-    await Promise.all(cards.map((card, index) => {
-      const task = taskById.get(card.dataset.taskCard);
-      return task ? saveOne(db, 'tasks', { ...task, order: (index + 1) * 10 }) : Promise.resolve();
-    }));
-    showToast('Ordem das tarefas salva.');
-  };
-  list.querySelectorAll('[data-task-drag]').forEach(handle => {
-    handle.addEventListener('pointerdown', event => {
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-      event.preventDefault();
-      draggedCard = handle.closest('[data-task-card]');
-      activeHandle = handle;
-      moved = false;
-      draggedCard?.classList.add('dragging');
-      handle.setPointerCapture(event.pointerId);
-    });
-    handle.addEventListener('pointermove', event => {
-      if (!draggedCard || activeHandle !== handle) return;
-      const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-task-card]');
-      if (!target || target === draggedCard || target.parentElement !== list) return;
-      const rect = target.getBoundingClientRect();
-      const insertBeforeTarget = event.clientY < rect.top + rect.height / 2;
-      const nextSibling = insertBeforeTarget ? target : target.nextElementSibling;
-      if (nextSibling !== draggedCard) {
-        list.insertBefore(draggedCard, nextSibling);
-        moved = true;
-      }
-    });
-    handle.addEventListener('pointerup', finishDrag);
-    handle.addEventListener('pointercancel', finishDrag);
-  });
+async function moveTaskWithinCategory(id, delta) {
+  const stored = (await getAll(db, 'tasks')).filter(task => task.active !== false);
+  const target = stored.find(task => task.id === id);
+  if (!target) return;
+  const category = normalizeTaskCategory(target);
+  const current = stored.filter(task => normalizeTaskCategory(task) === category).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+  const reordered = reorderWithinCategory(current, id, delta);
+  if (reordered.every((task, index) => task.id === current[index]?.id)) return;
+  await Promise.all(reordered.map((task, index) => saveOne(db, 'tasks', { ...task, order: (index + 1) * 10 })));
+  showToast('Ordem das tarefas salva.');
+  renderTasks();
 }
 async function addTask(event) {
   event.preventDefault();
@@ -1444,7 +1447,7 @@ async function copyTaskNote(taskId) {
 
 async function renderHistory() {
   const shifts = (await getAll(db, 'shifts')).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt)));
-  main.innerHTML = `${pageHeading('Histórico')}<section class="card backup-card"><h2>Backup</h2><p>Plantões, projeções, rotas, tarefas, lançamentos e opções pré-salvas. Fotos ficam fora.</p><div class="action-row"><button type="button" id="exportBackup" class="secondary">Exportar</button><label class="quiet import-label">Importar<input id="importBackup" class="sr-only" type="file" accept="application/json,.json"></label></div></section>
+  main.innerHTML = `${pageHeading('Histórico')}<section class="card backup-card"><h2>Backup seguro</h2><p>Inclui plantões, rotas, tarefas, configurações e fotos. Na importação, os dados que já existem neste aparelho são preservados.</p><div class="action-row"><button type="button" id="exportBackup" class="secondary">Exportar</button><label class="quiet import-label">Importar<input id="importBackup" class="sr-only" type="file" accept="application/json,.json"></label></div></section>
     <section class="card history-card"><h2>Plantões salvos <span class="tag">${shifts.length}</span></h2>${shifts.length ? `<div class="list">${shifts.map(shift => `<div class="list-item history-item"><div class="history-item-main"><strong>${esc(shift.title)}</strong><small>${shift.id === activeShift?.id ? 'Aberto agora' : shiftTypeLabel(shift.type)}</small></div><div class="history-actions"><button type="button" class="secondary small-button" data-open-shift="${esc(shift.id)}">Abrir</button><button type="button" class="danger small-button" data-delete-shift="${esc(shift.id)}">Apagar</button></div></div>`).join('')}</div>` : '<div class="empty">Nenhum plantão salvo.</div>'}</section><p class="footer-note">Dados locais neste aparelho.</p>`;
   document.querySelector('#exportBackup').addEventListener('click', async () => {
     const backup = await exportBackup(db);
@@ -1469,7 +1472,7 @@ async function renderHistory() {
       await loadReportTemplate();
       await loadActiveShift();
       reportDraftOwner = null;
-      showToast(`Importado: ${counts.shifts} plantão(ões), ${counts.routes} rotas, ${counts.tasks} tarefas.`);
+      showToast(`Backup analisado: ${counts.shifts} novos, ${counts.skipped || 0} preservados${counts.conflicts ? `, ${counts.conflicts} conflito(s)` : ''}.`);
       renderHistory();
     } catch (error) {
       showToast(error.message || 'Backup inválido.');

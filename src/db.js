@@ -3,7 +3,7 @@ import { DEFAULT_ROUTE_CATEGORIES } from './data.js';
 const DB_NAME = 'plano-chao-cozinha';
 const DB_VERSION = 3;
 const STORE_NAMES = ['shifts', 'routes', 'tasks', 'settings', 'photos'];
-const BACKUP_STORE_NAMES = ['shifts', 'routes', 'tasks', 'settings'];
+const BACKUP_STORE_NAMES = ['shifts', 'routes', 'tasks', 'settings', 'photos'];
 const BACKUP_CORE_STORES = ['shifts', 'routes', 'tasks'];
 const ROUTE_CATEGORIES_ID = 'route-categories';
 
@@ -106,8 +106,29 @@ export async function seedIfEmpty(db, routes, tasks) {
 
 export async function exportBackup(db) {
   const data = {};
-  for (const name of BACKUP_STORE_NAMES) data[name] = await getAll(db, name);
+  for (const name of BACKUP_STORE_NAMES) {
+    const records = await getAll(db, name);
+    data[name] = name === 'photos' ? await Promise.all(records.map(async record => ({ ...record, blob: await blobToDataUrl(record.blob) }))) : records;
+  }
   return { app: DB_NAME, schemaVersion: DB_VERSION, exportedAt: new Date().toISOString(), data };
+}
+
+function blobToDataUrl(blob) {
+  if (!(blob instanceof Blob)) return blob ?? null;
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error('Não foi possível ler uma foto para o backup.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function dataUrlToBlob(value, type = 'image/jpeg') {
+  if (typeof value !== 'string' || !value.startsWith('data:')) return value;
+  const [header, encoded] = value.split(',', 2);
+  const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
+  const contentType = header.match(/^data:([^;]+)/)?.[1] || type;
+  return new Blob([bytes], { type: contentType });
 }
 
 export function parseBackup(text) {
@@ -122,11 +143,18 @@ export function parseBackup(text) {
 
 export async function importBackup(db, text) {
   const backup = parseBackup(text);
-  const counts = { shifts: 0, routes: 0, tasks: 0, settings: 0 };
+  const counts = { shifts: 0, routes: 0, tasks: 0, settings: 0, photos: 0, skipped: 0, conflicts: 0 };
   for (const name of BACKUP_STORE_NAMES) {
     for (const item of backup.data[name] || []) {
       if (!item || typeof item.id !== 'string') continue;
-      await saveOne(db, name, item);
+      const existing = await getOne(db, name, item.id);
+      if (existing) {
+        counts.skipped++;
+        if (JSON.stringify(existing) !== JSON.stringify(item)) counts.conflicts++;
+        continue;
+      }
+      const value = name === 'photos' ? { ...item, blob: dataUrlToBlob(item.blob, item.type) } : item;
+      await saveOne(db, name, value);
       counts[name]++;
     }
   }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLaunchBatch, createShiftRecord, filterRouteItems, HOUR_BLOCKS, isCopyableTaskNote, localDateISO, matchesSearch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeRouteItem, normalizeTaskCategory, normalizeDoubleCheckEntry, validateBackupShape } from '../src/model.js';
+import { createLaunchBatch, createShiftRecord, filterRouteItems, HOUR_BLOCKS, isCopyableTaskNote, localDateISO, matchesSearch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeRouteItem, normalizeTaskCategory, normalizeDoubleCheckEntry, reorderWithinCategory, validateBackupShape } from '../src/model.js';
 import { DRY_STOCK_CHECK_ITEMS } from '../src/data.js';
 import { DEFAULT_LAUNCH_CONFIG } from '../src/data.js';
 
@@ -114,6 +114,14 @@ test('usa Cozinha como categoria visual para tarefas antigas sem reescrever o re
   assert.equal(normalizeTaskCategory({ category: 'outra' }), 'Cozinha');
 });
 
+test('reordena tarefas somente dentro da lista informada e respeita os limites', () => {
+  const tasks = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  assert.deepEqual(reorderWithinCategory(tasks, 'b', -1).map(task => task.id), ['b', 'a', 'c']);
+  assert.deepEqual(reorderWithinCategory(tasks, 'b', 1).map(task => task.id), ['a', 'c', 'b']);
+  assert.deepEqual(reorderWithinCategory(tasks, 'a', -1).map(task => task.id), ['a', 'b', 'c']);
+  assert.deepEqual(reorderWithinCategory(tasks, 'missing', 1).map(task => task.id), ['a', 'b', 'c']);
+});
+
 test('só permite copiar observação quando habilitada e não vazia', () => {
   assert.equal(isCopyableTaskNote({ note: 'Relatório\nPronto', copyableNote: true }), true);
   assert.equal(isCopyableTaskNote({ note: 'Relatório', copyableNote: false }), false);
@@ -139,4 +147,11 @@ test('normaliza uma dupla checagem com validade digitada em três partes', () =>
   assert.deepEqual(normalizeDoubleCheckEntry({ item: ' arroz ', day: '3', month: '7', year: '27', checked: true }), {
     item: 'ARROZ', day: '03', month: '07', year: '27', checked: true
   });
+});
+
+test('normaliza validade em uma única caixa e considera preenchimento como conferência', () => {
+  assert.deepEqual(normalizeDoubleCheckEntry({ item: ' arroz ', date: '3/7/27' }), {
+    item: 'ARROZ', date: '03/07/27', day: '03', month: '07', year: '27', checked: true
+  });
+  assert.equal(normalizeDoubleCheckEntry({ item: 'ARROZ', date: '03/07' }).checked, false);
 });
