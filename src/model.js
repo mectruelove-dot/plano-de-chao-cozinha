@@ -4,6 +4,18 @@ export const HOUR_BLOCKS = Array.from({ length: 24 }, (_, hour) => {
   return `${start} - ${end}`;
 });
 
+export function normalizeDoubleCheckEntry(entry = {}) {
+  const pad = value => String(value ?? '').trim().replace(/\D/g, '').slice(0, 2).padStart(2, '0');
+  return {
+    ...entry,
+    item: String(entry.item || '').trim().toLocaleUpperCase('pt-BR'),
+    day: pad(entry.day),
+    month: pad(entry.month),
+    year: String(entry.year ?? '').trim().replace(/\D/g, '').slice(0, 2),
+    checked: entry.checked === true
+  };
+}
+
 export const TASK_CATEGORIES = ['SMP', 'Cozinha', 'Balcão', 'Drive-Thru', 'Delivery'];
 
 const LEGACY_AREA_MAP = {
