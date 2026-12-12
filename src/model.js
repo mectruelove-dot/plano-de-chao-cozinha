@@ -322,6 +322,13 @@ export function localDateISO(date = new Date()) {
   return `${year}-${month}-${day}`;
 }
 
+export function previousWeekThursdayISO(date = new Date()) {
+  const value = new Date(date);
+  const daysSinceThursday = (value.getDay() + 7 - 4) % 7;
+  value.setDate(value.getDate() - (daysSinceThursday + 7));
+  return localDateISO(value);
+}
+
 export function dateLabel(dateISO) {
   const [year, month, day] = String(dateISO).split('-').map(Number);
   if (!year || !month || !day) return String(dateISO || 'Data sem título');
@@ -424,4 +431,26 @@ export function backupNeedsAttention(status, currentSnapshot) {
   const exportedAt = Date.parse(status.exportedAt);
   const isOld = Number.isFinite(exportedAt) && Date.now() - exportedAt > 7 * 24 * 60 * 60 * 1000;
   return isOld || JSON.stringify(status.snapshot) !== JSON.stringify(currentSnapshot || {});
+}
+
+
+const PHOTO_STATUS_LABELS = {
+  pending: 'Salva neste aparelho',
+  shared: 'Compartilhada manualmente',
+  failed: 'Falhou — tentar novamente',
+  cancelled: 'Compartilhamento cancelado',
+  ready: 'Pronta para compartilhar'
+};
+
+export function photoStatusLabel(status) {
+  return PHOTO_STATUS_LABELS[String(status || '')] || 'Disponível';
+}
+
+export function photoSessionLabel(record = {}) {
+  if (!record.sessionId || !record.sharedAt) return 'Fotos compartilhadas anteriormente';
+  const date = new Date(record.sharedAt);
+  if (Number.isNaN(date.getTime())) return 'Fotos compartilhadas anteriormente';
+  const datePart = date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const timePart = date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return `Envio de ${datePart} às ${timePart}`;
 }

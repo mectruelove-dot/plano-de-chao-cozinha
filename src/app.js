@@ -1,7 +1,7 @@
 import { openDatabase, getAll, getOne, saveOne, deleteOne, seedIfEmpty, exportBackup, importBackup } from './db.js';
 import { DEFAULT_LAUNCH_CONFIG, DEFAULT_ROUTE_CATEGORIES, ROUTE_SEED, TASK_CATEGORIES, TASK_SEED, DOUBLE_CHECK_LISTS } from './data.js';
-import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, HOUR_BLOCKS, filterRouteItems, matchesSearch, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, reorderWithinCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption, DEFAULT_REPORT_TEMPLATE, normalizeReportTemplate, buildReportText, classifyReportMetric, hasInvalidReportMetrics, normalizeDoubleCheckEntry, summarizeBackupRecords, backupNeedsAttention } from './model.js';
-import { shareFiles, downloadFile } from './photos.js';
+import { createShiftRecord, localDateISO, dateLabel, shortTimeLabel, previousWeekThursdayISO, HOUR_BLOCKS, filterRouteItems, matchesSearch, normalizeRouteItem, createLaunchBatch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeTaskCategory, reorderWithinCategory, isCopyableTaskNote, normalizePhotoCaptionTemplates, resolvePhotoCaption, DEFAULT_REPORT_TEMPLATE, normalizeReportTemplate, buildReportText, classifyReportMetric, hasInvalidReportMetrics, normalizeDoubleCheckEntry, summarizeBackupRecords, backupNeedsAttention, photoSessionLabel, photoStatusLabel } from './model.js';
+import { shareFiles, downloadFile, downloadFiles } from './photos.js';
 import { normalizeTheme, nextTheme, themeLabel } from './theme.js';
 
 const ACTIVE_KEY = 'plano-cozinha-active-shift';
@@ -33,16 +33,15 @@ const wastePhotoQueue = new Map();
 let photoCaptionTemplates = {};
 let themePreference = 'system';
 const BACKUP_STATUS_ID = 'backup-status';
+let swRegistration = null;
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const shiftTypeLabel = type => type === 'day' ? 'Diurno' : 'Noturno';
 const makeLocalId = prefix => `${prefix}-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
 
 function previousThursdayLabel(date = new Date()) {
-  const value = new Date(date);
-  const daysSinceThursday = (value.getDay() + 7 - 4) % 7 || 7;
-  value.setDate(value.getDate() - daysSinceThursday);
-  return value.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+  const [year, month, day] = previousWeekThursdayISO(date).split('-').map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
 function showToast(message) {
@@ -311,7 +310,7 @@ function bindViewButtons() {
 function shiftFormMarkup() {
   return `<form id="newShiftForm" class="card stack">
     <div class="field"><label for="shiftDate">Data do plantão</label><input id="shiftDate" name="date" type="date" value="${localDateISO()}" required></div>
-    <fieldset class="field fieldset-clean"><legend>Tipo do plantão</legend><div class="segmented"><label><input type="radio" name="type" value="day" required> Diurno</label><label><input type="radio" name="type" value="night"> Noturno</label></div></fieldset>
+    <fieldset class="field fieldset-clean"><legend>Tipo do plantão</legend><div class="segmented"><label><input type="radio" name="type" value="day" required><span>Diurno</span></label><label><input type="radio" name="type" value="night"><span>Noturno</span></label></div></fieldset>
     <button class="primary" type="submit">Iniciar plantão</button>
   </form>`;
 }
@@ -386,7 +385,7 @@ function projectionFormMarkup(projection = {}) {
     return `<section class="card projection-summary"><div class="row"><h2>Horários de pico</h2><span class="tag">4 áreas</span></div><div class="projection-area-grid">${areas.map(area => { const value = values[area] || {}; return `<div class="projection-area"><strong>${esc(area)}</strong><span>${esc(value.peakRange || '—')}</span><small>GC ${esc(value.gcs || '—')} · Prod. ${esc(value.products || '—')} · Pessoas ${esc(value.people || '—')}</small></div>`; }).join('')}</div><button type="button" id="editProjection" class="quiet small-button">Editar</button></section>`;
   }
   const rows = areas.map(area => { const value = values[area] || {}; const areaOptions = HOUR_BLOCKS.map(range => `<option value="${range}" ${value.peakRange === range ? 'selected' : ''}>${range}</option>`).join(''); return `<div class="projection-area-form"><strong>${esc(area)}</strong><select name="peakRange-${esc(area)}" aria-label="Horário de pico ${esc(area)}"><option value="">Hora</option>${areaOptions}</select><input name="gcs-${esc(area)}" type="number" min="0" inputmode="numeric" placeholder="GC" value="${esc(value.gcs || '')}"><input name="products-${esc(area)}" type="number" min="0" inputmode="numeric" placeholder="Prod." value="${esc(value.products || '')}"><input name="people-${esc(area)}" type="number" min="0" inputmode="numeric" placeholder="Pessoas" value="${esc(value.people || '')}"></div>`; }).join('');
-  return `<form id="projectionForm" class="card projection-form"><h2>Horários de pico</h2><p>Registre o intervalo e os valores de cada área no mesmo cartão.</p><div class="projection-area-forms">${rows}</div><div class="projection-actions"><button class="primary" type="submit">Salvar</button>${isSaved ? '<button type="button" id="cancelProjectionEdit" class="quiet">Cancelar</button>' : ''}</div></form>`;
+  return `<form id="projectionForm" class="card projection-form"><h2>Horários de pico</h2><div class="projection-area-forms">${rows}</div><div class="projection-actions"><button class="primary" type="submit">Salvar</button>${isSaved ? '<button type="button" id="cancelProjectionEdit" class="quiet">Cancelar</button>' : ''}</div></form>`;
 }
 
 function bindProjectionForm() {
@@ -680,7 +679,7 @@ async function renderReports() {
     document.querySelector('#copyReport')?.addEventListener('click', copyReportToClipboard);
     return;
   }
-  const draftAction = reportDraftHasData() ? '<section class="card report-resume-card"><h2>Rascunho salvo</h2><p>Você pode continuar o preenchimento ou iniciar outro relatório.</p><button type="button" class="secondary wide-button" data-report-resume>Continuar relatório</button></section>' : '<section class="card report-intro-card"><p>Crie o relatório de tempos, confira a prévia e copie o texto para enviar manualmente no WhatsApp.</p></section>';
+  const draftAction = reportDraftHasData() ? '<section class="card report-resume-card"><h2>Rascunho salvo</h2><p>Você pode continuar o preenchimento ou iniciar outro relatório.</p><button type="button" class="secondary wide-button" data-report-resume>Continuar relatório</button></section>' : '';
   main.innerHTML = `${pageHeading('Relatórios')}${reportHomeCardMarkup()}${draftAction}`;
   document.querySelector('[data-report-new]')?.addEventListener('click', startNewReport);
   document.querySelector('[data-report-edit]')?.addEventListener('click', () => { reportTemplateEditDraft = normalizeReportTemplate(reportTemplate); reportMode = 'edit'; renderReports(); });
@@ -700,7 +699,7 @@ async function renderShift() {
   const tasks = (await getAll(db, 'tasks')).filter(task => task.active !== false);
   const taskDone = tasks.filter(task => Number(activeShift.taskProgress?.[task.id]?.count) > 0).length;
   const launchCount = (activeShift.launches || []).length + (activeShift.waste || []).length + (activeShift.breaks || []).length;
-  main.innerHTML = `<section class="card shift-card"><div><strong>${esc(activeShift.title)}</strong><span>${shiftTypeLabel(activeShift.type)}</span></div><div class="action-row quick-actions"><button type="button" class="primary small-button" data-view="routes">Abrir rotas</button><button type="button" class="secondary small-button" data-view="tasks">Ver tarefas</button><button type="button" class="secondary small-button" data-view="launches">Lançar agora</button><button type="button" class="quiet small-button" data-action="new-shift">Novo plantão</button><button type="button" class="quiet small-button" data-action="finish-shift">Encerrar</button></div></section><section class="card previous-thursday-card"><span class="muted-note">Referência da semana anterior</span><strong>Quinta-feira passada</strong><time>${esc(previousThursdayLabel())}</time></section>${projectionFormMarkup(activeShift.projection)}${quickLinksMarkup({ routeDone, routeTotal: kitchenRoutes.length, taskDone, taskTotal: tasks.length, launchCount })}`;
+  main.innerHTML = `<section class="card shift-card"><div><strong>${esc(activeShift.title)}</strong><span>${shiftTypeLabel(activeShift.type)}</span></div><div class="action-row quick-actions"><button type="button" class="primary small-button" data-view="routes">Abrir rotas</button><button type="button" class="secondary small-button" data-view="tasks">Ver tarefas</button><button type="button" class="secondary small-button" data-view="launches">Lançar agora</button><button type="button" class="quiet small-button" data-action="new-shift">Novo plantão</button><button type="button" class="quiet small-button" data-action="finish-shift">Encerrar</button></div></section><section class="card previous-thursday-card"><strong>Semana anterior</strong><time>${esc(previousThursdayLabel())}</time></section>${projectionFormMarkup(activeShift.projection)}${quickLinksMarkup({ routeDone, routeTotal: kitchenRoutes.length, taskDone, taskTotal: tasks.length, launchCount })}`;
   bindProjectionForm();
   bindShiftActions();
   bindViewButtons();
@@ -958,8 +957,8 @@ async function renderLaunches() {
     await saveShift({ legacyLaunchStatus: { ...(activeShift.legacyLaunchStatus || {}), [input.dataset.legacyLaunchPosted]: input.checked } });
     renderLaunches();
   }));
-  document.querySelectorAll('[data-waste-photo]').forEach(input => input.addEventListener('change', () => {
-    appendPhotos(wastePhotoQueue, activeShift.id, input.files);
+  document.querySelectorAll('[data-waste-photo]').forEach(input => input.addEventListener('change', async () => {
+    await appendPhotos(wastePhotoQueue, activeShift.id, input.files);
     input.value = '';
     renderLaunches();
   }));
@@ -1037,34 +1036,41 @@ function routeFormMarkup(item = null) {
   const detail = item?.locationDetail ? `<div class="legacy-location">Local existente: ${esc(item.locationDetail)}</div>` : '';
   const areaField = `<fieldset class="field fieldset-clean"><legend>Área / local</legend><div class="category-checks">${areaChecks}</div>${detail}</fieldset>`;
   if (item) return `<form id="routeForm" class="stack"><input type="hidden" name="id" value="${esc(item.id)}"><div class="field"><label for="routeName">Nome do item</label><input id="routeName" name="name" required value="${esc(item.name || '')}" placeholder="Nome do item"></div>${areaField}<div class="field"><label for="routeNote">Observação</label><input id="routeNote" name="note" value="${esc(item.note || '')}" placeholder="Opcional"></div><button class="primary" type="submit">Salvar</button><button class="danger" type="button" id="deleteRoute">Remover item</button></form>`;
-  return `<form id="routeForm" class="stack"><div class="batch-name-list" data-route-name-list">${Array.from({ length: 3 }, (_, index) => routeBatchNameRow(index)).join('')}</div>${areaField}<div class="field"><label for="routeNote">Observação para os itens</label><input id="routeNote" name="note" placeholder="Opcional"></div><button class="primary" type="submit">Adicionar itens</button></form>`;
+  return `<form id="routeForm" class="stack"><div class="batch-name-list" data-route-name-list>${Array.from({ length: 3 }, (_, index) => routeBatchNameRow(index)).join('')}</div><button type="button" class="quiet small-button" data-add-route-row>Adicionar outra linha</button>${areaField}<div class="field"><label for="routeNote">Observação para os itens</label><input id="routeNote" name="note" placeholder="Opcional"></div><button class="primary" type="submit">Adicionar itens</button></form>`;
 }
 
 function queuedPhotosMarkup(queue, ownerId, kind) {
   const photos = queue.get(ownerId) || [];
   if (!photos.length) return '';
-  return `<div class="photo-list">${photos.map(photo => `<div class="photo-file"><span>${esc(photo.name)}</span><span class="photo-buttons"><button type="button" class="icon-button photo-download" data-${kind}-photo-download="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Baixar ${esc(photo.name)}">↓</button><button type="button" class="icon-button photo-remove" data-${kind}-photo-remove="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Remover ${esc(photo.name)}">×</button></span></div>`).join('')}</div>`;
+  return `<div class="photo-list" aria-label="Fotos ${kind === 'route' ? 'da rota' : 'pendentes'}">${photos.map(photo => `<div class="photo-file"><span><strong>${esc(photo.name)}</strong><small>${esc(photoStatusLabel(photo.status || 'pending'))}</small></span><span class="photo-buttons"><button type="button" class="icon-button photo-download" data-${kind}-photo-download="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Baixar ${esc(photo.name)}">↓</button><button type="button" class="icon-button photo-remove" data-${kind}-photo-remove="${esc(ownerId)}" data-photo-id="${esc(photo.id)}" aria-label="Remover ${esc(photo.name)}">×</button></span></div>`).join('')}</div>`;
 }
 
-function appendPhotos(queue, ownerId, fileList) {
+async function appendPhotos(queue, ownerId, fileList) {
   const existing = queue.get(ownerId) || [];
   for (const file of Array.from(fileList || [])) {
     if (file.type?.startsWith('image/')) {
       const id = makeLocalId('photo');
-      existing.push({ id, file, name: file.name || 'Foto' });
-      saveOne(db, 'photos', { id, kind: queue === routePhotoQueue ? 'route' : queue === taskPhotoQueue ? 'task' : 'waste', ownerId: String(ownerId), name: file.name || 'Foto', type: file.type || 'image/jpeg', blob: file, createdAt: new Date().toISOString(), status: 'pending' }).catch(() => showToast('Foto adicionada, mas não foi possível preservar a fila neste aparelho.'));
+      try {
+        await saveOne(db, 'photos', { id, kind: queue === routePhotoQueue ? 'route' : queue === taskPhotoQueue ? 'task' : 'waste', ownerId: String(ownerId), name: file.name || 'Foto', type: file.type || 'image/jpeg', blob: file, createdAt: new Date().toISOString(), status: 'pending' });
+        existing.push({ id, file, name: file.name || 'Foto', status: 'pending' });
+      } catch {
+        showToast('Não foi possível preservar esta foto neste aparelho. Tente novamente.');
+      }
     }
   }
   if (existing.length) queue.set(ownerId, existing);
 }
 
 async function loadPendingPhotos() {
+  routePhotoQueue.clear();
+  taskPhotoQueue.clear();
+  wastePhotoQueue.clear();
   const records = await getAll(db, 'photos');
   for (const record of records.filter(item => item.status !== 'shared' && item.blob)) {
     const file = typeof File === 'function' ? new File([record.blob], record.name || 'Foto', { type: record.type || record.blob.type || 'image/jpeg' }) : record.blob;
     const target = record.kind === 'route' ? routePhotoQueue : record.kind === 'task' ? taskPhotoQueue : wastePhotoQueue;
     const current = target.get(record.ownerId) || [];
-    if (!current.some(photo => photo.id === record.id)) current.push({ id: record.id, file, name: record.name || 'Foto' });
+    if (!current.some(photo => photo.id === record.id)) current.push({ id: record.id, file, name: record.name || 'Foto', status: record.status || 'pending' });
     target.set(record.ownerId, current);
   }
 }
@@ -1133,9 +1139,30 @@ async function shareRoutePhotoHistory(area) {
   else if (!result.cancelled) showToast('Não foi possível reabrir o histórico em lote.');
 }
 
+async function downloadRoutePhotoHistory(area) {
+  const records = (await getAll(db, 'photos')).filter(item => item.kind === 'route' && item.ownerId === area && item.status === 'shared' && item.blob);
+  const files = records.map(record => typeof File === 'function' ? new File([record.blob], record.name || 'Foto', { type: record.type || 'image/jpeg' }) : record.blob);
+  const count = downloadFiles(files);
+  showToast(count ? `${count} foto(s) do histórico enviadas para Downloads.` : 'Nenhuma foto no histórico.');
+}
+
+async function downloadRoutePending(area) {
+  const items = filterRouteItems((await getAll(db, 'routes')).map(normalizeRouteItem), area);
+  const files = items.flatMap(item => routePhotoQueue.get(item.id) || []).map(photo => photo.file);
+  const count = downloadFiles(files);
+  showToast(count ? `${count} foto(s) novas enviadas para Downloads.` : 'Nenhuma foto nova para baixar.');
+}
+
 function routePhotoHistoryMarkup(history, area) {
-  const count = history.filter(item => item.kind === 'route' && item.ownerId === area && item.status === 'shared').length;
-  return count ? `<details class="card photo-history"><summary>Histórico de fotos da rota · ${count}</summary><p>Fotos já compartilhadas ficam separadas da rota atual.</p><div class="photo-history-actions"><button type="button" class="secondary small-button" data-route-photo-history="${esc(area)}">Reenviar histórico</button><button type="button" class="danger small-button" data-route-photo-clear-history="${esc(area)}">Limpar histórico</button></div></details>` : '';
+  const records = history.filter(item => item.kind === 'route' && item.ownerId === area && item.status === 'shared');
+  const sessions = new Map();
+  for (const record of records) {
+    const key = record.sessionId || 'legacy';
+    if (!sessions.has(key)) sessions.set(key, { label: photoSessionLabel(record), count: 0 });
+    sessions.get(key).count += 1;
+  }
+  const sessionMarkup = [...sessions.values()].map(session => `<li><strong>${esc(session.label)}</strong><span>${session.count} foto(s) · ${esc(photoStatusLabel('shared'))}</span></li>`).join('');
+  return records.length ? `<details class="card photo-history"><summary>Histórico de fotos da rota · ${records.length}</summary><p>Fotos já compartilhadas ficam separadas da rodada atual.</p><ul class="photo-session-list">${sessionMarkup}</ul><div class="photo-history-actions"><button type="button" class="secondary small-button" data-route-photo-history="${esc(area)}">Reenviar histórico</button><button type="button" class="quiet small-button" data-route-photo-download-history="${esc(area)}">Baixar histórico</button><button type="button" class="danger small-button" data-route-photo-clear-history="${esc(area)}">Limpar histórico</button></div></details>` : '';
 }
 
 async function clearRoutePending(area) {
@@ -1175,7 +1202,7 @@ async function renderRoutes() {
   const filters = `<div class="route-filter" aria-label="Filtros de rota">${routeCategories.map(category => `<button type="button" data-route-filter="${esc(category)}" class="${routeFilter === category ? 'selected' : ''}">${esc(category)}</button>`).join('')}<button type="button" data-route-filter="${ALL_AREAS}" class="${routeFilter === ALL_AREAS ? 'selected' : ''}">Todos</button></div>`;
   const runControls = '';
   const pendingCount = routeFilter === ALL_AREAS ? 0 : visible.reduce((sum, item) => sum + (routePhotoQueue.get(item.id)?.length || 0), 0);
-  const shareButton = routeFilter === ALL_AREAS ? '' : `<div class="route-photo-actions"><button type="button" id="shareRoutePhotos" class="primary share-button" ${pendingCount ? '' : 'disabled'}>Enviar lote${pendingCount ? ` (${pendingCount})` : ''}</button><button type="button" id="clearRoutePending" class="quiet share-button" ${pendingCount ? '' : 'disabled'}>Limpar novas</button></div>`;
+  const shareButton = routeFilter === ALL_AREAS ? '' : `<div class="route-photo-actions"><button type="button" id="shareRoutePhotos" class="primary share-button" ${pendingCount ? '' : 'disabled'}>Enviar lote${pendingCount ? ` (${pendingCount})` : ''}</button><button type="button" id="downloadRoutePending" class="quiet share-button" ${pendingCount ? '' : 'disabled'}>Baixar novas</button><button type="button" id="clearRoutePending" class="danger share-button" ${pendingCount ? '' : 'disabled'}>Limpar novas</button></div>`;
   const captionEditor = routeFilter !== ALL_AREAS && pendingCount ? photoCaptionMarkup(`route:${routeFilter}`, routeShareText(routeFilter)) : '';
   const routeGroups = new Map();
   for (const item of visible) {
@@ -1189,12 +1216,16 @@ async function renderRoutes() {
       const details = item.locationDetail || '';
       return `<article class="route-card ${checked ? 'completed' : ''}" data-route-card data-search-text="${esc(`${item.name} ${details} ${item.note || ''}`)}"><div class="route-item-top"><label class="route-toggle"><input type="checkbox" data-route-check="${esc(item.id)}" ${checked ? 'checked' : ''} ${routeFilter === ALL_AREAS ? 'disabled' : ''}><span class="checkmark" aria-hidden="true"></span></label><div class="route-title"><strong>${esc(item.name)}</strong>${details ? `<small>${esc(details)}</small>` : ''}</div></div>
         ${queuedPhotosMarkup(routePhotoQueue, item.id, 'route')}
-        <div class="route-actions"><button type="button" class="quiet small-button" data-route-edit="${esc(item.id)}">Editar</button><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-route-photo="${esc(item.id)}"></label></div></article>`;
+        <div class="route-actions"><button type="button" class="quiet small-button" data-route-edit="${esc(item.id)}">Editar</button><label class="secondary small-button photo-picker">Foto<input class="sr-only" type="file" accept="image/*" capture="environment" multiple data-route-photo="${esc(item.id)}"></label><button type="button" class="quiet small-button route-history-button" data-route-history="${esc(routeFilter)}">Histórico</button></div></article>`;
     }).join('');
     return `<section class="route-area-group"><h2>${esc(area)}</h2><div class="route-area-items">${cards}</div></section>`;
   }).join('');
-  main.innerHTML = `${pageHeading('Quadro de Validade')}${filters}${runControls}<div class="route-share-row">${shareButton}</div>${captionEditor}${routeFilter === ALL_AREAS ? '' : routePhotoHistoryMarkup(photoHistory, routeFilter)}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><div class="route-tools">${categoryManagerMarkup()}<details id="routeEditor" class="card editor-card"><summary>Adicionar itens</summary>${routeFormMarkup()}</details></div>`;
+  main.innerHTML = `${pageHeading('Quadro de Validade')}${filters}${runControls}<div class="route-share-row">${shareButton}</div>${captionEditor}${routeFilter === ALL_AREAS ? '' : routePhotoHistoryMarkup(photoHistory, routeFilter)}<div class="route-list">${itemCards || '<div class="empty">Nenhum item nesta rota.</div>'}</div><div class="route-tools"><details id="routeEditor" class="card editor-card"><summary>Adicionar itens</summary>${routeFormMarkup()}</details>${categoryManagerMarkup()}</div>`;
   bindDynamicNameRows(document.querySelector('[data-route-name-list]'), routeBatchNameRow);
+  document.querySelector('[data-add-route-row]')?.addEventListener('click', () => {
+    const list = document.querySelector('[data-route-name-list]');
+    if (list) list.insertAdjacentHTML('beforeend', routeBatchNameRow(list.querySelectorAll('[data-batch-name-row]').length));
+  });
   bindViewButtons();
   bindPhotoCaptionEditors();
   document.querySelectorAll('[data-route-filter]').forEach(button => button.addEventListener('click', () => {
@@ -1209,16 +1240,23 @@ async function renderRoutes() {
     input.closest('.route-card')?.classList.toggle('completed', input.checked);
     showToast(input.checked ? 'Rota concluída.' : 'Rota reaberta.');
   }));
-  document.querySelectorAll('[data-route-photo]').forEach(input => input.addEventListener('change', () => {
-    appendPhotos(routePhotoQueue, input.dataset.routePhoto, input.files);
+  document.querySelectorAll('[data-route-photo]').forEach(input => input.addEventListener('change', async () => {
+    await appendPhotos(routePhotoQueue, input.dataset.routePhoto, input.files);
     input.value = '';
     renderRoutes();
   }));
   bindPhotoQueueActions(routePhotoQueue, 'route');
   document.querySelector('#shareRoutePhotos')?.addEventListener('click', () => shareRoutePhotos(routeFilter));
   document.querySelector('[data-route-photo-history]')?.addEventListener('click', () => shareRoutePhotoHistory(routeFilter));
+  document.querySelector('[data-route-photo-download-history]')?.addEventListener('click', () => downloadRoutePhotoHistory(routeFilter));
   document.querySelector('[data-route-photo-clear-history]')?.addEventListener('click', () => clearRoutePhotoHistory(routeFilter));
   document.querySelector('#clearRoutePending')?.addEventListener('click', () => clearRoutePending(routeFilter));
+  document.querySelector('#downloadRoutePending')?.addEventListener('click', () => downloadRoutePending(routeFilter));
+  document.querySelectorAll('[data-route-history]').forEach(button => button.addEventListener('click', () => {
+    const history = document.querySelector('.photo-history');
+    if (history) { history.open = true; history.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    else showToast('Ainda não há fotos no histórico desta rota.');
+  }));
   document.querySelectorAll('[data-route-edit]').forEach(button => button.addEventListener('click', () => editRoute(button.dataset.routeEdit)));
   document.querySelector('#routeForm')?.addEventListener('submit', addRoute);
   document.querySelectorAll('[data-remove-category]').forEach(button => button.addEventListener('click', () => removeCategory(button.dataset.removeCategory)));
@@ -1356,8 +1394,8 @@ async function renderTasks() {
   document.querySelector('#taskForm').addEventListener('submit', addTask);
   document.querySelectorAll('[data-task-filter]').forEach(button => button.addEventListener('click', () => { taskFilter = button.dataset.taskFilter; renderTasks(); }));
   document.querySelectorAll('[data-task-check]').forEach(input => input.addEventListener('change', () => setTaskDone(input.dataset.taskCheck, input.checked, input)));
-  document.querySelectorAll('[data-task-photo]').forEach(input => input.addEventListener('change', () => {
-    appendPhotos(taskPhotoQueue, input.dataset.taskPhoto, input.files);
+  document.querySelectorAll('[data-task-photo]').forEach(input => input.addEventListener('change', async () => {
+    await appendPhotos(taskPhotoQueue, input.dataset.taskPhoto, input.files);
     input.value = '';
     renderTasks();
   }));
@@ -1520,6 +1558,7 @@ async function renderHistory() {
       await loadPhotoCaptionTemplates();
       await loadReportTemplate();
       await loadActiveShift();
+      await loadPendingPhotos();
       reportDraftOwner = null;
       showToast(`Backup analisado: ${counts.shifts} novos, ${counts.skipped || 0} preservados${counts.conflicts ? `, ${counts.conflicts} conflito(s)` : ''}.`);
       renderHistory();
@@ -1561,6 +1600,36 @@ function updateNetworkBadge() {
   badge.classList.toggle('offline', !online);
 }
 
+function showUpdateBanner(registration) {
+  const banner = document.querySelector('#updateBanner');
+  const button = document.querySelector('#applyUpdate');
+  if (!banner || !button || !registration?.waiting) return;
+  banner.hidden = false;
+  if (button.dataset.bound) return;
+  button.dataset.bound = 'true';
+  button.addEventListener('click', () => {
+    sessionStorage.setItem('plano-chao-updating', '1');
+    registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+  });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (sessionStorage.getItem('plano-chao-updating') !== '1') return;
+    sessionStorage.removeItem('plano-chao-updating');
+    window.location.reload();
+  }, { once: true });
+}
+
+function watchServiceWorker(registration) {
+  swRegistration = registration;
+  showUpdateBanner(registration);
+  registration.addEventListener('updatefound', () => {
+    const worker = registration.installing;
+    if (!worker) return;
+    worker.addEventListener('statechange', () => {
+      if (worker.state === 'installed' && navigator.serviceWorker.controller) showUpdateBanner(registration);
+    });
+  });
+}
+
 async function start() {
   try {
     db = await openDatabase();
@@ -1581,7 +1650,10 @@ async function start() {
     updateNetworkBadge();
     render();
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js').then(registration => registration.update()).catch(() => {});
+      navigator.serviceWorker.register('./sw.js').then(registration => {
+        watchServiceWorker(registration);
+        return registration.update();
+      }).catch(() => {});
     }
   } catch (error) {
     main.innerHTML = `${pageHeading('Erro ao abrir')}<section class="card notice">${esc(error.message)} <button type="button" class="quiet" data-view="shift">Voltar</button></section>`;
