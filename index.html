@@ -50,6 +50,29 @@
     </nav>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script id="updateFallback">
+    (() => {
+      const button = document.querySelector('#applyUpdate');
+      const serviceWorker = navigator.serviceWorker;
+      if (!button || !serviceWorker) return;
+
+      button.dataset.bound = 'true';
+      button.addEventListener('click', async () => {
+        try {
+          const registration = await serviceWorker.getRegistration();
+          const waiting = registration?.waiting;
+          if (!waiting) {
+            button.textContent = 'Nenhuma atualização aguardando. Recarregue a página.';
+            return;
+          }
+          serviceWorker.addEventListener('controllerchange', () => window.location.reload(), { once: true });
+          waiting.postMessage({ type: 'SKIP_WAITING' });
+        } catch {
+          button.textContent = 'Falha ao atualizar. Recarregue a página.';
+        }
+      });
+    })();
+  </script>
   <script type="module" src="src/app.js"></script>
 </body>
 </html>

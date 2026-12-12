@@ -1,4 +1,4 @@
-const CACHE_NAME = 'plano-chao-v21-network-first';
+const CACHE_NAME = 'plano-chao-v22-network-first';
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest', './icon.svg',
   './src/app.js', './src/db.js', './src/data.js', './src/model.js', './src/photos.js', './src/theme.js', './src/trash.js', './src/preferences.js'
@@ -27,15 +27,16 @@ async function networkFirst(request) {
     }
     return response;
   } catch {
-    return (await caches.match(request)) || caches.match('./index.html');
+    const cache = await caches.open(CACHE_NAME);
+    return (await cache.match(request)) || cache.match('./index.html');
   }
 }
 
 async function staleWhileRevalidate(request) {
-  const cached = await caches.match(request);
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(request);
   const update = fetch(request).then(async response => {
     if (response.ok) {
-      const cache = await caches.open(CACHE_NAME);
       await cache.put(request, response.clone());
     }
     return response;

@@ -7,8 +7,8 @@ import { trashRecordLabel } from './trash.js';
 import { buildPreferencesExport, parsePreferencesExport } from './preferences.js';
 
 const ACTIVE_KEY = 'plano-cozinha-active-shift';
-const APP_VERSION = '20';
-const CACHE_VERSION = 'v21';
+const APP_VERSION = '21';
+const CACHE_VERSION = 'v22';
 const ALL_AREAS = '__all__';
 const main = document.querySelector('#appMain');
 const toastEl = document.querySelector('#toast');

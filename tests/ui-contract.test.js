@@ -79,8 +79,8 @@ test('rodada concluída pode ser reaberta manualmente', () => {
 test('service worker guarda o módulo novo e identifica esta atualização', () => {
   const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
   assert.match(sw, /src\/preferences\.js/);
-  assert.match(sw, /CACHE_NAME\s*=\s*'plano-chao-v21-/);
-  assert.match(app, /APP_VERSION = '20'/);
+  assert.match(sw, /CACHE_NAME\s*=\s*'plano-chao-v22-/);
+  assert.match(app, /APP_VERSION = '21'/);
 });
 
 test('painel do plantão mostra estado de conexão e cópia externa do backup', () => {
@@ -93,4 +93,55 @@ test('painel do plantão mostra estado de conexão e cópia externa do backup', 
 test('status de backup registra e exibe o tamanho do arquivo', () => {
   assert.match(app, /fileSize: blob\.size/);
   assert.match(app, /backupSizeLabel\(status\?\.fileSize\)/);
+});
+
+
+test('service worker lê cada recurso somente do cache da versão ativa', () => {
+  const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  const navigationFallback = sw.match(/async function networkFirst\(request\) \{([\s\S]*?)\n\}/)?.[1] || '';
+  assert.match(navigationFallback, /cache\.match\(request\)/);
+  assert.doesNotMatch(navigationFallback, /caches\.match\(request\)/);
+  const handler = sw.match(/async function staleWhileRevalidate\(request\) \{([\s\S]*?)\n\}/)?.[1] || '';
+  assert.match(handler, /const cache = await caches\.open\(CACHE_NAME\)/);
+  assert.match(handler, /cache\.match\(request\)/);
+  assert.doesNotMatch(handler, /caches\.match\(request\)/);
+});
+
+test('botão Atualizar funciona mesmo se o módulo principal falhar', async () => {
+  const vm = await import('node:vm');
+  const fallback = html.match(/<script id="updateFallback">([\s\S]*?)<\/script>/)?.[1] || '';
+  assert.ok(fallback, 'script clássico de fallback ausente');
+
+  let clickHandler;
+  let controllerChangeHandler;
+  let postedMessage;
+  let reloaded = false;
+  const button = {
+    dataset: {},
+    addEventListener(type, handler) { if (type === 'click') clickHandler = handler; }
+  };
+  const registration = { waiting: { postMessage(message) { postedMessage = message; } } };
+  const navigatorStub = {
+    serviceWorker: {
+      async getRegistration() { return registration; },
+      addEventListener(type, handler) { if (type === 'controllerchange') controllerChangeHandler = handler; }
+    }
+  };
+  const storage = new Map();
+  const context = {
+    document: { querySelector(selector) { return selector === '#applyUpdate' ? button : null; } },
+    navigator: navigatorStub,
+    sessionStorage: {
+      setItem(key, value) { storage.set(key, value); },
+      getItem(key) { return storage.get(key) ?? null; },
+      removeItem(key) { storage.delete(key); }
+    },
+    window: { location: { reload() { reloaded = true; } } }
+  };
+  vm.runInNewContext(fallback, context);
+  assert.equal(button.dataset.bound, 'true');
+  await clickHandler();
+  assert.equal(postedMessage?.type, 'SKIP_WAITING');
+  controllerChangeHandler();
+  assert.equal(reloaded, true);
 });
