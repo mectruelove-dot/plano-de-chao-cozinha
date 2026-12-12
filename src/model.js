@@ -60,6 +60,59 @@ export function normalizeTaskCategory(task = {}) {
   return TASK_CATEGORIES.includes(task.category) ? task.category : 'Cozinha';
 }
 
+export function filterTasksByStatus(tasks = [], filter = 'all', progress = {}) {
+  if (filter === 'pending') return tasks.filter(task => !(Number(progress[task.id]?.count) > 0));
+  if (filter === 'completed') return tasks.filter(task => Number(progress[task.id]?.count) > 0);
+  return [...tasks];
+}
+
+function validDateISO(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(year, month - 1, day, 12);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+}
+
+export function normalizeTaskPlanning(task = {}) {
+  const priority = ['normal', 'high', 'urgent'].includes(task.priority) ? task.priority : 'normal';
+  const plannedDate = typeof task.plannedDate === 'string' && validDateISO(task.plannedDate) ? task.plannedDate : '';
+  const plannedTime = typeof task.plannedTime === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(task.plannedTime) ? task.plannedTime : '';
+  const repeat = ['none', 'daily', 'weekly', 'custom'].includes(task.repeat) ? task.repeat : 'none';
+  const repeatDays = repeat === 'custom' && Array.isArray(task.repeatDays)
+    ? [...new Set(task.repeatDays.filter(day => Number.isInteger(day) && day >= 0 && day <= 6))].sort((a, b) => a - b)
+    : [];
+  return { priority, plannedDate, plannedTime, repeat, repeatDays };
+}
+
+function addDaysToISO(dateISO, days) {
+  if (!validDateISO(dateISO)) return '';
+  const [year, month, day] = dateISO.split('-').map(Number);
+  const date = new Date(year, month - 1, day, 12);
+  date.setDate(date.getDate() + days);
+  return localDateISO(date);
+}
+
+export function filterTasksByDate(tasks = [], filter = 'all', todayISO = localDateISO()) {
+  if (filter === 'all') return [...tasks];
+  if (!validDateISO(todayISO)) return [];
+  if (filter === 'today') return tasks.filter(task => task.plannedDate === todayISO);
+  if (filter === 'tomorrow') {
+    const tomorrow = addDaysToISO(todayISO, 1);
+    return tasks.filter(task => task.plannedDate === tomorrow);
+  }
+  if (filter === 'next-week') {
+    const [year, month, day] = todayISO.split('-').map(Number);
+    const weekdayFromMonday = (new Date(year, month - 1, day, 12).getDay() + 6) % 7;
+    const start = addDaysToISO(todayISO, 7 - weekdayFromMonday);
+    const end = addDaysToISO(start, 6);
+    return tasks.filter(task => typeof task.plannedDate === 'string' && task.plannedDate >= start && task.plannedDate <= end);
+  }
+  return [...tasks];
+}
+
+export function filterTasksWithPendingPhoto(tasks = [], pendingTaskIds = new Set()) {
+  return tasks.filter(task => pendingTaskIds.has(task.id));
+}
 export function reorderWithinCategory(tasks = [], id, delta) {
   const list = [...tasks];
   const index = list.findIndex(task => task.id === id);
@@ -322,6 +375,13 @@ export function localDateISO(date = new Date()) {
   return `${year}-${month}-${day}`;
 }
 
+export function previousWeekThursdayISO(date = new Date()) {
+  const value = new Date(date);
+  const daysSinceThursday = (value.getDay() + 7 - 4) % 7;
+  value.setDate(value.getDate() - (daysSinceThursday + 7));
+  return localDateISO(value);
+}
+
 export function dateLabel(dateISO) {
   const [year, month, day] = String(dateISO).split('-').map(Number);
   if (!year || !month || !day) return String(dateISO || 'Data sem título');
@@ -401,13 +461,43 @@ export function filterRouteItems(items, filter = 'all') {
 
 export function validateBackupShape(backup) {
   const coreLists = ['shifts', 'routes', 'tasks'];
-  if (!backup || backup.app !== 'plano-chao-cozinha' || ![1, 2, 3].includes(backup.schemaVersion) || !backup.data) return false;
+  if (!backup || backup.app !== 'plano-chao-cozinha' || ![1, 2, 3, 4].includes(backup.schemaVersion) || !backup.data) return false;
   if (!coreLists.every(key => Array.isArray(backup.data[key]))) return false;
+  if (backup.schemaVersion === 4 && !Array.isArray(backup.data.trash)) return false;
   return backup.schemaVersion === 1 || Array.isArray(backup.data.settings);
 }
 
+export function backupChecksum(data) {
+  const text = JSON.stringify(data);
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `fnv1a32:${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export function classifyBackupRecords(incomingData = {}, existingData = {}) {
+  const stores = ['shifts', 'routes', 'tasks', 'settings', 'photos', 'trash'];
+  const result = { total: { new: 0, same: 0, conflicts: 0 } };
+  for (const store of stores) {
+    const existing = new Map((Array.isArray(existingData[store]) ? existingData[store] : []).filter(item => item?.id).map(item => [item.id, item]));
+    const counts = { new: 0, same: 0, conflicts: 0 };
+    for (const item of Array.isArray(incomingData[store]) ? incomingData[store] : []) {
+      if (!item?.id) continue;
+      const local = existing.get(item.id);
+      const key = !local ? 'new' : JSON.stringify(local) === JSON.stringify(item) ? 'same' : 'conflicts';
+      counts[key] += 1;
+      result.total[key] += 1;
+      if (!local) existing.set(item.id, item);
+    }
+    result[store] = counts;
+  }
+  return result;
+}
+
 export function summarizeBackupRecords(data = {}) {
-  const stores = ['shifts', 'routes', 'tasks', 'settings', 'photos'];
+  const stores = ['shifts', 'routes', 'tasks', 'settings', 'photos', 'trash'];
   return Object.fromEntries(stores.map(name => {
     const records = (Array.isArray(data[name]) ? data[name] : []).filter(record => !(name === 'settings' && record?.id === 'backup-status'));
     const entries = records.map(record => ({
@@ -424,4 +514,26 @@ export function backupNeedsAttention(status, currentSnapshot) {
   const exportedAt = Date.parse(status.exportedAt);
   const isOld = Number.isFinite(exportedAt) && Date.now() - exportedAt > 7 * 24 * 60 * 60 * 1000;
   return isOld || JSON.stringify(status.snapshot) !== JSON.stringify(currentSnapshot || {});
+}
+
+
+const PHOTO_STATUS_LABELS = {
+  pending: 'Salva neste aparelho',
+  shared: 'Compartilhada manualmente',
+  failed: 'Falhou — tentar novamente',
+  cancelled: 'Compartilhamento cancelado',
+  ready: 'Pronta para compartilhar'
+};
+
+export function photoStatusLabel(status) {
+  return PHOTO_STATUS_LABELS[String(status || '')] || 'Disponível';
+}
+
+export function photoSessionLabel(record = {}) {
+  if (!record.sessionId || !record.sharedAt) return 'Fotos compartilhadas anteriormente';
+  const date = new Date(record.sharedAt);
+  if (Number.isNaN(date.getTime())) return 'Fotos compartilhadas anteriormente';
+  const datePart = date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const timePart = date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return `Envio de ${datePart} às ${timePart}`;
 }

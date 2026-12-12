@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#a51f30">
+  <meta name="theme-color" content="#315f8f">
   <meta name="description" content="Organizador pessoal de plantões.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -23,7 +23,7 @@
         </button>
         <span id="networkBadge" class="network-badge" aria-live="polite"></span>
         <button id="topMenuToggle" class="icon-button top-menu-toggle" type="button" aria-label="Abrir menu de navegação" aria-haspopup="true" aria-expanded="false" aria-controls="topMenu">⋮</button>
-        <nav id="topMenu" class="top-menu" aria-label="Mais telas" hidden>
+        <nav id="topMenu" class="top-menu" aria-label="Mais" hidden>
           <button type="button" data-view="shift">Plantão</button>
           <button type="button" data-view="routes">Rotas</button>
           <button type="button" data-view="launches">Lançamentos</button>
@@ -31,9 +31,15 @@
           <button type="button" data-view="double-check">Dupla Checagem</button>
           <button type="button" data-view="reports">Relatórios</button>
           <button type="button" data-view="history">Histórico</button>
+          <button type="button" data-view="trash">Lixeira</button>
+          <button type="button" data-view="settings">Configurações</button>
         </nav>
       </div>
     </header>
+    <div id="updateBanner" class="update-banner" role="status" aria-live="polite" hidden>
+      <span><strong>Nova versão pronta.</strong> Seus dados locais continuam preservados.</span>
+      <button id="applyUpdate" type="button" class="secondary small-button">Atualizar agora</button>
+    </div>
     <main id="appMain" class="app-main" tabindex="-1" aria-live="polite"></main>
     <nav class="bottom-nav" aria-label="Navegação principal">
       <button type="button" data-view="shift" class="nav-button active"><span aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><small>Plantão</small></button>

@@ -1,9 +1,11 @@
 import { DEFAULT_ROUTE_CATEGORIES } from './data.js';
+import { backupChecksum, classifyBackupRecords } from './model.js';
+import { createTrashRecord, restoreTrashRecord, isTrashRecordExpired } from './trash.js';
 
 const DB_NAME = 'plano-chao-cozinha';
-const DB_VERSION = 3;
-const STORE_NAMES = ['shifts', 'routes', 'tasks', 'settings', 'photos'];
-const BACKUP_STORE_NAMES = ['shifts', 'routes', 'tasks', 'settings', 'photos'];
+const DB_VERSION = 4;
+const STORE_NAMES = ['shifts', 'routes', 'tasks', 'settings', 'photos', 'trash'];
+const BACKUP_STORE_NAMES = ['shifts', 'routes', 'tasks', 'settings', 'photos', 'trash'];
 const BACKUP_CORE_STORES = ['shifts', 'routes', 'tasks'];
 const ROUTE_CATEGORIES_ID = 'route-categories';
 
@@ -46,6 +48,17 @@ export function saveOne(db, storeName, value) {
   });
 }
 
+export function saveMany(db, storeName, values) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readwrite');
+    const store = tx.objectStore(storeName);
+    for (const value of values) store.put(value);
+    tx.oncomplete = () => resolve(values);
+    tx.onerror = () => reject(tx.error || new Error('Não foi possível salvar os registros.'));
+    tx.onabort = () => reject(tx.error || new Error('O salvamento foi cancelado.'));
+  });
+}
+
 export function deleteOne(db, storeName, id) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readwrite');
@@ -53,6 +66,63 @@ export function deleteOne(db, storeName, id) {
     tx.oncomplete = resolve;
     tx.onerror = () => reject(tx.error);
   });
+}
+
+export async function moveToTrash(db, storeName, id, options = {}) {
+  const trashId = `trash-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([storeName, 'trash'], 'readwrite');
+    const source = tx.objectStore(storeName);
+    const trash = tx.objectStore('trash');
+    let moved = null;
+    const request = source.get(id);
+    request.onsuccess = () => {
+      if (!request.result) return;
+      moved = createTrashRecord(storeName, request.result, { ...options, id: trashId });
+      trash.put(moved);
+      source.delete(id);
+    };
+    tx.oncomplete = () => resolve(moved);
+    tx.onerror = () => reject(tx.error || new Error('Não foi possível mover o item para a lixeira.'));
+    tx.onabort = () => reject(tx.error || new Error('A ação foi cancelada.'));
+  });
+}
+
+export async function restoreFromTrash(db, trashId) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['trash', 'tasks', 'routes', 'shifts', 'photos'], 'readwrite');
+    const trash = tx.objectStore('trash');
+    let result = { restored: false, reason: 'missing' };
+    const entryRequest = trash.get(trashId);
+    entryRequest.onsuccess = () => {
+      const entry = entryRequest.result;
+      if (!entry) return;
+      let restored;
+      try { restored = restoreTrashRecord(entry); }
+      catch (error) { tx.abort(); reject(error); return; }
+      const target = tx.objectStore(restored.storeName);
+      const existingRequest = target.get(restored.item.id);
+      existingRequest.onsuccess = () => {
+        if (existingRequest.result) {
+          result = { restored: false, reason: 'conflict' };
+          return;
+        }
+        target.put(restored.item);
+        trash.delete(trashId);
+        result = { restored: true, item: restored.item, storeName: restored.storeName };
+      };
+    };
+    tx.oncomplete = () => resolve(result);
+    tx.onerror = () => reject(tx.error || new Error('Não foi possível restaurar o item.'));
+    tx.onabort = () => reject(tx.error || new Error('A restauração foi cancelada.'));
+  });
+}
+
+export async function purgeExpiredTrash(db, retentionDays, now = new Date()) {
+  const entries = await getAll(db, 'trash');
+  const expired = entries.filter(entry => isTrashRecordExpired(entry, retentionDays, now));
+  for (const entry of expired) await deleteOne(db, 'trash', entry.id);
+  return expired.length;
 }
 
 async function migrateBreadTasks(db) {
@@ -108,9 +178,11 @@ export async function exportBackup(db) {
   const data = {};
   for (const name of BACKUP_STORE_NAMES) {
     const records = await getAll(db, name);
-    data[name] = name === 'photos' ? await Promise.all(records.map(async record => ({ ...record, blob: await blobToDataUrl(record.blob) }))) : records;
+    data[name] = name === 'photos'
+      ? await Promise.all(records.map(async record => ({ ...record, blob: await blobToDataUrl(record.blob) })))
+      : name === 'trash' ? await Promise.all(records.map(serializeTrashRecord)) : records;
   }
-  return { app: DB_NAME, schemaVersion: DB_VERSION, exportedAt: new Date().toISOString(), data };
+  return { app: DB_NAME, schemaVersion: DB_VERSION, exportedAt: new Date().toISOString(), checksum: backupChecksum(data), data };
 }
 
 function blobToDataUrl(blob) {
@@ -131,19 +203,42 @@ function dataUrlToBlob(value, type = 'image/jpeg') {
   return new Blob([bytes], { type: contentType });
 }
 
+async function serializeTrashRecord(record) {
+  if (record?.storeName !== 'photos' || !record.item) return record;
+  return { ...record, item: { ...record.item, blob: await blobToDataUrl(record.item.blob) } };
+}
+
+function deserializeTrashRecord(record) {
+  if (record?.storeName !== 'photos' || !record.item) return record;
+  return { ...record, item: { ...record.item, blob: dataUrlToBlob(record.item.blob, record.item.type) } };
+}
+
 export function parseBackup(text) {
   let parsed;
   try { parsed = JSON.parse(text); } catch { throw new Error('O arquivo não parece ser um backup JSON válido.'); }
-  if (parsed?.app !== DB_NAME || ![1, 2, 3].includes(parsed.schemaVersion) || !parsed.data) throw new Error('Este backup não pertence a uma versão compatível do Plano de Chão.');
+  if (parsed?.app !== DB_NAME || ![1, 2, 3, 4].includes(parsed.schemaVersion) || !parsed.data) throw new Error('Este backup não pertence a uma versão compatível do Plano de Chão.');
   for (const name of BACKUP_CORE_STORES) if (!Array.isArray(parsed.data[name])) throw new Error(`Backup incompleto: lista ${name} ausente.`);
   if (parsed.schemaVersion === 2 && !Array.isArray(parsed.data.settings)) throw new Error('Backup incompleto: lista settings ausente.');
+  if (parsed.schemaVersion === 4 && !Array.isArray(parsed.data.trash)) throw new Error('Backup incompleto: lista trash ausente.');
+  if (parsed.checksum && parsed.checksum !== backupChecksum(parsed.data)) throw new Error('O backup está incompleto ou foi alterado. Gere uma nova cópia e tente novamente.');
   if (!Array.isArray(parsed.data.settings)) parsed.data.settings = [];
+  if (!Array.isArray(parsed.data.photos)) parsed.data.photos = [];
+  if (!Array.isArray(parsed.data.trash)) parsed.data.trash = [];
   return parsed;
+}
+
+export async function previewBackup(db, text) {
+  const backup = parseBackup(text);
+  const current = {};
+  for (const name of BACKUP_STORE_NAMES) current[name] = await getAll(db, name);
+  current.photos = await Promise.all(current.photos.map(async record => ({ ...record, blob: await blobToDataUrl(record.blob) })));
+  current.trash = await Promise.all(current.trash.map(serializeTrashRecord));
+  return classifyBackupRecords(backup.data, current);
 }
 
 export async function importBackup(db, text) {
   const backup = parseBackup(text);
-  const counts = { shifts: 0, routes: 0, tasks: 0, settings: 0, photos: 0, skipped: 0, conflicts: 0 };
+  const counts = { shifts: 0, routes: 0, tasks: 0, settings: 0, photos: 0, trash: 0, skipped: 0, conflicts: 0 };
   for (const name of BACKUP_STORE_NAMES) {
     for (const item of backup.data[name] || []) {
       if (!item || typeof item.id !== 'string') continue;
@@ -153,7 +248,7 @@ export async function importBackup(db, text) {
         if (JSON.stringify(existing) !== JSON.stringify(item)) counts.conflicts++;
         continue;
       }
-      const value = name === 'photos' ? { ...item, blob: dataUrlToBlob(item.blob, item.type) } : item;
+      const value = name === 'photos' ? { ...item, blob: dataUrlToBlob(item.blob, item.type) } : name === 'trash' ? deserializeTrashRecord(item) : item;
       await saveOne(db, name, value);
       counts[name]++;
     }

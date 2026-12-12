@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { backupNeedsAttention, createLaunchBatch, createShiftRecord, filterRouteItems, HOUR_BLOCKS, isCopyableTaskNote, localDateISO, matchesSearch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeRouteItem, normalizeTaskCategory, normalizeDoubleCheckEntry, previousWeekThursdayISO, reorderWithinCategory, summarizeBackupRecords, validateBackupShape } from '../src/model.js';
+import { backupNeedsAttention, createLaunchBatch, createShiftRecord, filterRouteItems, HOUR_BLOCKS, isCopyableTaskNote, localDateISO, matchesSearch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeRouteItem, normalizeTaskCategory, normalizeDoubleCheckEntry, photoSessionLabel, photoStatusLabel, previousWeekThursdayISO, reorderWithinCategory, summarizeBackupRecords, validateBackupShape } from '../src/model.js';
 import { DRY_STOCK_CHECK_ITEMS } from '../src/data.js';
 import { DEFAULT_LAUNCH_CONFIG } from '../src/data.js';
 
@@ -167,4 +167,16 @@ test('normaliza validade em uma única caixa e considera preenchimento como conf
     item: 'ARROZ', date: '03/07/27', day: '03', month: '07', year: '27', checked: true
   });
   assert.equal(normalizeDoubleCheckEntry({ item: 'ARROZ', date: '03/07' }).checked, false);
+});
+
+test('traduz estados de foto para linguagem operacional sem afirmar envio ao WhatsApp', () => {
+  assert.equal(photoStatusLabel('pending'), 'Salva neste aparelho');
+  assert.equal(photoStatusLabel('shared'), 'Compartilhada manualmente');
+  assert.equal(photoStatusLabel('failed'), 'Falhou — tentar novamente');
+  assert.equal(photoStatusLabel('unknown'), 'Disponível');
+});
+
+test('gera rótulo humano para uma sessão de fotos e mantém fallback para registros antigos', () => {
+  assert.equal(photoSessionLabel({ sessionId: 'photo-session-1', sharedAt: '2026-12-11T18:42:00.000Z' }), 'Envio de 11/12/2026 às 15:42');
+  assert.equal(photoSessionLabel({}), 'Fotos compartilhadas anteriormente');
 });
