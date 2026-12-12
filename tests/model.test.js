@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLaunchBatch, createShiftRecord, filterRouteItems, HOUR_BLOCKS, isCopyableTaskNote, localDateISO, matchesSearch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeRouteItem, normalizeTaskCategory, normalizeDoubleCheckEntry, reorderWithinCategory, validateBackupShape } from '../src/model.js';
+import { backupNeedsAttention, createLaunchBatch, createShiftRecord, filterRouteItems, HOUR_BLOCKS, isCopyableTaskNote, localDateISO, matchesSearch, normalizeLaunchConfig, normalizeLaunchHistory, normalizeRouteItem, normalizeTaskCategory, normalizeDoubleCheckEntry, photoSessionLabel, photoStatusLabel, previousWeekThursdayISO, reorderWithinCategory, summarizeBackupRecords, validateBackupShape } from '../src/model.js';
 import { DRY_STOCK_CHECK_ITEMS } from '../src/data.js';
 import { DEFAULT_LAUNCH_CONFIG } from '../src/data.js';
 
@@ -26,6 +26,11 @@ test('gera as 24 faixas horárias, incluindo a virada da meia-noite', () => {
 
 test('converte data local em ISO sem deslocar dia por fuso UTC', () => {
   assert.equal(localDateISO(new Date(2026, 11, 8, 0, 5)), '2026-12-08');
+});
+
+test('calcula a quinta-feira da semana anterior, preservando a semana -1', () => {
+  assert.equal(previousWeekThursdayISO(new Date(2026, 11, 11, 12)), '2026-12-03');
+  assert.equal(previousWeekThursdayISO(new Date(2026, 11, 10, 12)), '2026-12-03');
 });
 
 test('converte áreas legadas e preserva o local detalhado de Câmara', () => {
@@ -136,6 +141,14 @@ test('aceita backup v1 antigo e backup v2 com configurações', () => {
   assert.equal(validateBackupShape({ app: 'outro-app', schemaVersion: 1, data: { shifts: [], routes: [], tasks: [] } }), false);
 });
 
+test('identifica backup ausente, não confirmado e alterações desde o último backup', () => {
+  const snapshot = summarizeBackupRecords({ shifts: [{ id: 's', updatedAt: '2026-12-11T10:00:00.000Z' }], photos: [] });
+  assert.equal(backupNeedsAttention(null, snapshot), true);
+  assert.equal(backupNeedsAttention({ exportedAt: '2026-12-11T10:00:00.000Z' }, snapshot), true);
+  assert.equal(backupNeedsAttention({ exportedAt: '2026-12-11T10:00:00.000Z', confirmedAt: '2026-12-11T10:01:00.000Z', snapshot }, snapshot), false);
+  assert.equal(backupNeedsAttention({ exportedAt: '2026-12-11T10:00:00.000Z', confirmedAt: '2026-12-11T10:01:00.000Z', snapshot }, summarizeBackupRecords({ shifts: [{ id: 's', updatedAt: '2026-12-11T10:02:00.000Z' }], photos: [] })), true);
+});
+
 test('mantém a lista de estoque seco na ordem operacional do quadro', () => {
   assert.equal(DRY_STOCK_CHECK_ITEMS[0], 'ARROZ');
   assert.equal(DRY_STOCK_CHECK_ITEMS[1], 'AMENDOIM');
@@ -154,4 +167,16 @@ test('normaliza validade em uma única caixa e considera preenchimento como conf
     item: 'ARROZ', date: '03/07/27', day: '03', month: '07', year: '27', checked: true
   });
   assert.equal(normalizeDoubleCheckEntry({ item: 'ARROZ', date: '03/07' }).checked, false);
+});
+
+test('traduz estados de foto para linguagem operacional sem afirmar envio ao WhatsApp', () => {
+  assert.equal(photoStatusLabel('pending'), 'Salva neste aparelho');
+  assert.equal(photoStatusLabel('shared'), 'Compartilhada manualmente');
+  assert.equal(photoStatusLabel('failed'), 'Falhou — tentar novamente');
+  assert.equal(photoStatusLabel('unknown'), 'Disponível');
+});
+
+test('gera rótulo humano para uma sessão de fotos e mantém fallback para registros antigos', () => {
+  assert.equal(photoSessionLabel({ sessionId: 'photo-session-1', sharedAt: '2026-12-11T18:42:00.000Z' }), 'Envio de 11/12/2026 às 15:42');
+  assert.equal(photoSessionLabel({}), 'Fotos compartilhadas anteriormente');
 });
