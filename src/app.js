@@ -7,7 +7,7 @@ import { trashRecordLabel } from './trash.js';
 import { buildPreferencesExport, parsePreferencesExport } from './preferences.js';
 
 const ACTIVE_KEY = 'plano-cozinha-active-shift';
-const APP_VERSION = '22';
+const APP_VERSION = '23';
 const ALL_AREAS = '__all__';
 const main = document.querySelector('#appMain');
 const toastEl = document.querySelector('#toast');
@@ -2068,7 +2068,9 @@ function updateNetworkBadge() {
 
 async function start() {
   try {
-    db = await openDatabase();
+    db = await openDatabase({ onBlocked: () => {
+      main.innerHTML = `${pageHeading('Banco local ocupado')}<section class="card notice">Uma versão antiga do Plano de Chão ainda está aberta em outra aba ou janela. Feche as outras janelas do app. Seus plantões, fotos e dados continuam guardados; não limpe o armazenamento.</section>`;
+    } });
     await seedIfEmpty(db, ROUTE_SEED, TASK_SEED);
     await loadCategories();
     await loadLaunchConfig();

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'plano-chao-v23-network-first';
+const CACHE_NAME = 'plano-chao-v24-network-first';
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest', './icon.svg',
   './src/app.js', './src/db.js', './src/data.js', './src/model.js', './src/photos.js', './src/theme.js', './src/trash.js', './src/preferences.js'

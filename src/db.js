@@ -9,15 +9,20 @@ const BACKUP_STORE_NAMES = ['shifts', 'routes', 'tasks', 'settings', 'photos', '
 const BACKUP_CORE_STORES = ['shifts', 'routes', 'tasks'];
 const ROUTE_CATEGORIES_ID = 'route-categories';
 
-export function openDatabase() {
+export function openDatabase({ onBlocked } = {}) {
   return new Promise((resolve, reject) => {
     if (!('indexedDB' in globalThis)) return reject(new Error('Este navegador não oferece armazenamento local compatível.'));
     const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onblocked = () => onBlocked?.();
     request.onupgradeneeded = () => {
       const db = request.result;
       for (const store of STORE_NAMES) if (!db.objectStoreNames.contains(store)) db.createObjectStore(store, { keyPath: 'id' });
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     request.onerror = () => reject(request.error || new Error('Não foi possível abrir o armazenamento local.'));
   });
 }

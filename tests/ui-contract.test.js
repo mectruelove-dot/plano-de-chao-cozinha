@@ -79,8 +79,8 @@ test('rodada concluída pode ser reaberta manualmente', () => {
 test('service worker guarda o módulo novo e identifica esta atualização', () => {
   const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
   assert.match(sw, /src\/preferences\.js/);
-  assert.match(sw, /CACHE_NAME\s*=\s*'plano-chao-v23-/);
-  assert.match(app, /APP_VERSION = '22'/);
+  assert.match(sw, /CACHE_NAME\s*=\s*'plano-chao-v24-/);
+  assert.match(app, /APP_VERSION = '23'/);
 });
 
 test('painel do plantão mostra estado de conexão e cópia externa do backup', () => {
