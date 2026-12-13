@@ -1,15 +1,11 @@
-const CACHE_NAME = 'plano-chao-v22-network-first';
+const CACHE_NAME = 'plano-chao-v23-network-first';
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest', './icon.svg',
   './src/app.js', './src/db.js', './src/data.js', './src/model.js', './src/photos.js', './src/theme.js', './src/trash.js', './src/preferences.js'
 ];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS)));
-});
-
-self.addEventListener('message', event => {
-  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
+  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const app = fs.readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
 const css = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
 const settingsView = app.match(/async function renderSettings\(\) \{([\s\S]*?)\n\}/)?.[1] || '';
 
 test('Configurações pode ser aberta pelo menu Mais', () => {
@@ -20,11 +21,10 @@ test('Configurações permite escolher tema e acessar backup sem apagar dados', 
   assert.match(settingsView, /dados ficam salvos neste aparelho/i);
 });
 
-test('Configurações mostra versão e oferece checagem manual sem atualizar sozinha', () => {
-  assert.match(settingsView, /id="checkForUpdate"/);
+test('Configurações não mostra ação manual de atualização e o service worker atualiza sozinho', () => {
+  assert.doesNotMatch(settingsView, /Atualização do app|checkForUpdate/);
   assert.match(settingsView, /APP_VERSION/);
-  assert.match(settingsView, /swRegistration\.update\(\)/);
-  assert.match(app, /CACHE_VERSION/);
+  assert.match(sw, /self\.skipWaiting\(\)/);
 });
 
 test('preferências visuais são salvas separadas dos dados do plantão', () => {

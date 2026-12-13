@@ -7,8 +7,7 @@ import { trashRecordLabel } from './trash.js';
 import { buildPreferencesExport, parsePreferencesExport } from './preferences.js';
 
 const ACTIVE_KEY = 'plano-cozinha-active-shift';
-const APP_VERSION = '21';
-const CACHE_VERSION = 'v22';
+const APP_VERSION = '22';
 const ALL_AREAS = '__all__';
 const main = document.querySelector('#appMain');
 const toastEl = document.querySelector('#toast');
@@ -42,7 +41,6 @@ let photoCaptionTemplates = {};
 let themePreference = 'system';
 let appearancePreference = { textSize: 'normal', density: 'comfortable', reducedMotion: false, colorfulBackground: true };
 const BACKUP_STATUS_ID = 'backup-status';
-let swRegistration = null;
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const shiftTypeLabel = type => type === 'day' ? 'Diurno' : 'Noturno';
@@ -484,9 +482,7 @@ function render() {
 
 async function renderSettings() {
   const themes = [['system', 'Sistema'], ['light', 'Claro'], ['dark', 'Escuro']];
-  const lastUpdateCheck = await getOne(db, 'settings', 'last-update-check');
   const profile = (await getOne(db, 'settings', 'profile'))?.value || {};
-  const workerStatus = navigator.serviceWorker?.controller ? 'Service worker ativo neste aparelho.' : 'O modo PWA ainda não está ativo.';
   main.innerHTML = `${pageHeading('Configurações')}
     <section class="card">
       <h2>Aparência</h2>
@@ -520,12 +516,6 @@ async function renderSettings() {
       <div class="action-row"><button type="button" class="secondary small-button" id="exportPreferences">Exportar preferências</button><label class="quiet small-button import-label">Importar preferências<input id="importPreferences" class="sr-only" type="file" accept="application/json,.json"></label></div>
       <p>Importar preferências pode atualizar as opções salvas. Dados do plantão e fotos não serão alterados.</p>
       <button type="button" class="quiet small-button" id="restorePreferencesDefaults">Restaurar preferências padrão</button>
-    </section>
-    <section class="card">
-      <h2>Atualização do app</h2>
-      <p>Versão ${APP_VERSION} · cache ${CACHE_VERSION}. ${esc(navigator.onLine ? 'Online' : 'Offline')} · ${esc(workerStatus)}</p>
-      <p>Última verificação: ${esc(backupDateLabel(lastUpdateCheck?.value))}</p>
-      <button type="button" class="secondary" id="checkForUpdate">Verificar atualização</button>
     </section>
     <section class="card">
       <h2>Sobre</h2>
@@ -607,20 +597,6 @@ async function renderSettings() {
       showToast('Preferências padrão restauradas. Dados do plantão e fotos foram mantidos.');
       renderSettings();
     } catch { showToast('Não foi possível restaurar as preferências.'); }
-  });
-  main.querySelector('#checkForUpdate').addEventListener('click', async () => {
-    const checkedAt = new Date().toISOString();
-    try {
-      if (!navigator.onLine) { showToast('Conecte-se à internet para verificar atualizações.'); return; }
-      if (!swRegistration) { showToast('O serviço de atualização ainda não está disponível.'); return; }
-      await swRegistration.update();
-      await saveOne(db, 'settings', { id: 'last-update-check', value: checkedAt });
-      if (swRegistration.waiting) showUpdateBanner(swRegistration);
-      else showToast('Verificação concluída. Você está usando a versão disponível.');
-      renderSettings();
-    } catch {
-      showToast('Não foi possível verificar agora. Tente novamente com internet.');
-    }
   });
 }
 
@@ -2090,36 +2066,6 @@ function updateNetworkBadge() {
   if (shiftStatus) shiftStatus.textContent = online ? 'Online' : 'Offline';
 }
 
-function showUpdateBanner(registration) {
-  const banner = document.querySelector('#updateBanner');
-  const button = document.querySelector('#applyUpdate');
-  if (!banner || !button || !registration?.waiting) return;
-  banner.hidden = false;
-  if (button.dataset.bound) return;
-  button.dataset.bound = 'true';
-  button.addEventListener('click', () => {
-    sessionStorage.setItem('plano-chao-updating', '1');
-    registration.waiting.postMessage({ type: 'SKIP_WAITING' });
-  });
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (sessionStorage.getItem('plano-chao-updating') !== '1') return;
-    sessionStorage.removeItem('plano-chao-updating');
-    window.location.reload();
-  }, { once: true });
-}
-
-function watchServiceWorker(registration) {
-  swRegistration = registration;
-  showUpdateBanner(registration);
-  registration.addEventListener('updatefound', () => {
-    const worker = registration.installing;
-    if (!worker) return;
-    worker.addEventListener('statechange', () => {
-      if (worker.state === 'installed' && navigator.serviceWorker.controller) showUpdateBanner(registration);
-    });
-  });
-}
-
 async function start() {
   try {
     db = await openDatabase();
@@ -2141,10 +2087,7 @@ async function start() {
     updateNetworkBadge();
     render();
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-      navigator.serviceWorker.register('./sw.js').then(registration => {
-        watchServiceWorker(registration);
-        return registration.update();
-      }).catch(() => {});
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
   } catch (error) {
     main.innerHTML = `${pageHeading('Erro ao abrir')}<section class="card notice">${esc(error.message)} <button type="button" class="quiet" data-view="shift">Voltar</button></section>`;

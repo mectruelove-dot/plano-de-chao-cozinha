@@ -36,10 +36,6 @@
         </nav>
       </div>
     </header>
-    <div id="updateBanner" class="update-banner" role="status" aria-live="polite" hidden>
-      <span><strong>Nova versão pronta.</strong> Seus dados locais continuam preservados.</span>
-      <button id="applyUpdate" type="button" class="secondary small-button">Atualizar agora</button>
-    </div>
     <main id="appMain" class="app-main" tabindex="-1" aria-live="polite"></main>
     <nav class="bottom-nav" aria-label="Navegação principal">
       <button type="button" data-view="shift" class="nav-button active"><span aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><small>Plantão</small></button>
@@ -50,28 +46,10 @@
     </nav>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script id="updateFallback">
-    (() => {
-      const button = document.querySelector('#applyUpdate');
-      const serviceWorker = navigator.serviceWorker;
-      if (!button || !serviceWorker) return;
-
-      button.dataset.bound = 'true';
-      button.addEventListener('click', async () => {
-        try {
-          const registration = await serviceWorker.getRegistration();
-          const waiting = registration?.waiting;
-          if (!waiting) {
-            button.textContent = 'Nenhuma atualização aguardando. Recarregue a página.';
-            return;
-          }
-          serviceWorker.addEventListener('controllerchange', () => window.location.reload(), { once: true });
-          waiting.postMessage({ type: 'SKIP_WAITING' });
-        } catch {
-          button.textContent = 'Falha ao atualizar. Recarregue a página.';
-        }
-      });
-    })();
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+    }
   </script>
   <script type="module" src="src/app.js"></script>
 </body>

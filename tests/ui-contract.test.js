@@ -18,12 +18,12 @@ test('service worker usa namespace de cache v16 ou superior', () => {
   assert.ok(version >= 16, `cache antigo detectado: v${version}`);
 });
 
-test('service worker não pula a confirmação e só aguarda comando explícito', () => {
+test('service worker assume a nova versão automaticamente e limpa somente caches antigos', () => {
   const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
   const install = sw.match(/self\.addEventListener\('install',[\s\S]*?\n\}\);/)?.[0] || '';
-  assert.doesNotMatch(install, /skipWaiting/);
-  assert.match(sw, /event\.data\?\.type === 'SKIP_WAITING'\) self\.skipWaiting\(\)/);
-  assert.match(sw, /key\.startsWith\('plano-chao-'/);
+  assert.match(install, /self\.skipWaiting\(\)/);
+  assert.doesNotMatch(sw, /SKIP_WAITING/);
+  assert.match(sw, /key\.startsWith\('plano-chao-'\)/);
 });
 
 test('lixeira tem acesso visível, ações de restauração e botão Desfazer clicável', () => {
@@ -79,8 +79,8 @@ test('rodada concluída pode ser reaberta manualmente', () => {
 test('service worker guarda o módulo novo e identifica esta atualização', () => {
   const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
   assert.match(sw, /src\/preferences\.js/);
-  assert.match(sw, /CACHE_NAME\s*=\s*'plano-chao-v22-/);
-  assert.match(app, /APP_VERSION = '21'/);
+  assert.match(sw, /CACHE_NAME\s*=\s*'plano-chao-v23-/);
+  assert.match(app, /APP_VERSION = '22'/);
 });
 
 test('painel do plantão mostra estado de conexão e cópia externa do backup', () => {
@@ -107,41 +107,10 @@ test('service worker lê cada recurso somente do cache da versão ativa', () => 
   assert.doesNotMatch(handler, /caches\.match\(request\)/);
 });
 
-test('botão Atualizar funciona mesmo se o módulo principal falhar', async () => {
-  const vm = await import('node:vm');
-  const fallback = html.match(/<script id="updateFallback">([\s\S]*?)<\/script>/)?.[1] || '';
-  assert.ok(fallback, 'script clássico de fallback ausente');
-
-  let clickHandler;
-  let controllerChangeHandler;
-  let postedMessage;
-  let reloaded = false;
-  const button = {
-    dataset: {},
-    addEventListener(type, handler) { if (type === 'click') clickHandler = handler; }
-  };
-  const registration = { waiting: { postMessage(message) { postedMessage = message; } } };
-  const navigatorStub = {
-    serviceWorker: {
-      async getRegistration() { return registration; },
-      addEventListener(type, handler) { if (type === 'controllerchange') controllerChangeHandler = handler; }
-    }
-  };
-  const storage = new Map();
-  const context = {
-    document: { querySelector(selector) { return selector === '#applyUpdate' ? button : null; } },
-    navigator: navigatorStub,
-    sessionStorage: {
-      setItem(key, value) { storage.set(key, value); },
-      getItem(key) { return storage.get(key) ?? null; },
-      removeItem(key) { storage.delete(key); }
-    },
-    window: { location: { reload() { reloaded = true; } } }
-  };
-  vm.runInNewContext(fallback, context);
-  assert.equal(button.dataset.bound, 'true');
-  await clickHandler();
-  assert.equal(postedMessage?.type, 'SKIP_WAITING');
-  controllerChangeHandler();
-  assert.equal(reloaded, true);
+test('atualizações são silenciosas e assumidas automaticamente pelo service worker', () => {
+  const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /updateBanner|applyUpdate|updateFallback/);
+  assert.doesNotMatch(app, /checkForUpdate|showUpdateBanner/);
+  assert.match(sw, /self\.skipWaiting\(\)/);
+  assert.match(html, /controllerchange[\s\S]*location\.reload\(\)/);
 });
