@@ -1,6 +1,17 @@
-# Plano de Chão — beta local funcional v10.1
+# Plano de Chão — beta local funcional v10.2
 
 Beta mobile-first em português brasileiro para organizar plantões de cozinha. Não exige conta e salva os dados no navegador do aparelho.
+
+## Atualização v10.2
+
+- Editar plantão compacto (uma linha por área; produtos antes de pessoas) e Plantão sem faixa de 7 dias.
+- Lançar: categorias salvas para escolher, vários presets de uma vez, botões − e + grandes ao lado de cada preset, exclusão de presets em Editar lançamentos, marcação de lote lançado no dashboard.
+- Fotos: câmera própria para tirar várias fotos em sequência; botões grandes (Foto, Baixar fotos e, em Rotas, Limpar); lista com nome das fotos do plantão.
+- Rotas e Tarefas sem filtro "Todas"; Limpar lança a rodada (com data e hora) e limpa os checks.
+- Dupla checagem: data digitada direto na linha, itens em lote por categoria, exclusão de item.
+- Relatórios: G.P. e G.A. salvos por plantão; tela mais compacta.
+- Configurações: Sistema/Claro/Escuro e contraste em botões; Mais com ícone de engrenagem e versão no rodapé.
+- Corrigido: troca de categoria em Lançar, última tela mantida ao atualizar, formulário de itens da dupla checagem.
 
 ## Atualização v10.1
 

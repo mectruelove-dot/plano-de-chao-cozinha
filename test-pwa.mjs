@@ -18,14 +18,14 @@ for(const act of used) assert.ok(js.includes("a==='"+act+"'"),'Ação sem códig
 const css=await readFile(new URL('styles.css',root),'utf8');
 for(const marker of ['--mcd-red','--mcd-yellow','.compact-row.is-done','prefers-reduced-motion']) assert.match(css,new RegExp(marker.replace(/[.*+?^${}()|[\\]\\]/g,'\\$&')));
 const sw=await readFile(new URL('sw.js',root),'utf8');
-assert.match(sw,/addEventListener\('install'/);assert.match(sw,/addEventListener\('activate'/);assert.match(sw,/addEventListener\('fetch'/);assert.match(sw,/plano-de-chao-v10-seeds/);assert.match(sw,/seed-data\.js/);
+assert.match(sw,/addEventListener\('install'/);assert.match(sw,/addEventListener\('activate'/);assert.match(sw,/addEventListener\('fetch'/);assert.match(sw,/plano-de-chao-v10-2/);assert.match(sw,/seed-data\.js/);
 for(const file of ['styles.css','app.js','seed-data.js','sw.js','icons/icon-192.png','icons/icon-512.png','icons/icon-maskable-512.png','icons/icon.svg']) await readFile(new URL(file,root));
 assert.match(js,/name=\"products-.*?name=\"people-/s,'Produtos devem vir antes de Pessoas no editor do plantão');
 assert.doesNotMatch(js,/Mostrar os 7 dias|Produtos por lote|routeFilter==='Todas'\?'Todos os itens'/,'Remover rótulos e filtro Todas da interface');
 assert.match(js,/toggle-dashboard/,'Cada lote precisa permitir marcar envio manual ao dashboard');
 assert.match(js,/clear-rounds/,'Rotas precisam expor ação de limpar checks com proteção');
 assert.match(js,/dateTimeBR\(x\.at/,'Rodadas precisam mostrar data e hora');
-assert.match(js,/save-check-date/,'Dupla checagem deve salvar data inline');
+assert.match(js,/data-check-date/,'Dupla checagem deve salvar data inline');
 assert.match(js,/save-report/,'Relatórios preservam salvamento');
 assert.match(js,/contrast/,'Configuração de contraste deve existir');
 const seedSource=await readFile(new URL('seed-data.js',root),'utf8');
