@@ -1,8 +1,8 @@
 {
-  "name": "plano-cozinha-pwa",
+  "name": "plano-de-chao-beta-local",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.js"
+    "test": "node test-pwa.mjs"
   }
 }

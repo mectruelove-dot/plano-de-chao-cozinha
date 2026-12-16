@@ -1,27 +1,49 @@
-# Plano de Chão
+# Plano de Chão — beta local funcional v10
 
-PWA mobile-first, sem backend, para organizar plantões locais no celular. Não usa login, banco remoto nem envio automático.
+Beta mobile-first em português brasileiro para organizar plantões de cozinha. Não exige conta e salva os dados no navegador do aparelho.
 
-## Recursos
+## Novidades v10
 
-- Plantões Diurno/Noturno por data, com histórico e projeções de pico por faixa horária (`00 - 01` até `23 - 00`), GC's, produtos e pessoas. Depois de salvar, o resumo fica somente para leitura; **Editar** reabre os campos.
-- A tela **Operação** reúne indicadores e atalhos para Rotas, Tarefas, Histórico e Lançamentos. A navegação superior complementar e a barra inferior permanecem disponíveis.
-- Rotas por área/local editáveis; cada item permanece distinto, pode pertencer a mais de uma área e pode ser ordenado. O cadastro aceita vários itens por vez, com a área compartilhada pré-selecionada conforme o filtro atual (Cozinha por padrão).
-- Rodadas de rota independentes, numeradas e salvas com os checks no plantão.
-- Tarefas persistentes entre plantões até remoção, com filtros SMP, Cozinha, Balcão, Drive-Thru e Delivery e conclusão registrada por plantão. É possível adicionar várias tarefas de uma vez, atribuir categoria, incluir observação e reordená-las arrastando a alça.
-- Observações podem ser marcadas como copiáveis; o botão copia o texto integral, inclusive quebras de linha, para colagem manual. Nada é enviado automaticamente.
-- Lançamentos configuráveis de Desperdício Incompleto, Desperdício Completo e Breaks, com vários produtos e quantidades por lote, presets editáveis, confirmação manual “Já lancei no dashboard” e histórico por plantão. Lotes antigos continuam visíveis sem classificação ou horário inventado.
-- Captura ou seleção de fotos do desperdício e compartilhamento manual. A fila temporária é separada por plantão; nada é enviado automaticamente.
-- Backup JSON e importação de backups v1/v2 sem sobrescrever registros locais que não constem no arquivo.
+- Plantão mais limpo, sem faixa de 7 dias; edição da cozinha mostra produtos antes de pessoas.
+- Lançamentos com presets selecionáveis em conjunto, cadastro de presets em lote, controle de quantidade maior e marcação manual do dashboard.
+- Rodadas exibem data e hora; limpar checks mantém o histórico e pede confirmação.
+- Dupla checagem aceita nome em lote e edição de validade direto na lista.
+- O app mantém a última tela aberta após atualização/recarregamento.
 
-O chart continua na folha A4 com caneta. Tempos e envio automático não fazem parte do app. A lista inicial de rotas veio das anotações do usuário e não representa uma sequência ou padrão oficial validado.
+## Funciona nesta versão
 
-## Fotos e compartilhamento
+- Plantões com data obrigatória, vários plantões no mesmo dia e histórico.
+- Projeção simples por área, sem substituir o chart oficial em papel.
+- Rotas por categoria, itens por área, check por plantão e rodadas numeradas.
+- Tarefas persistentes, categorias, conclusão separada por plantão, observações e arquivamento.
+- Lançamentos de Desperdício Incompleto, Desperdício Completo e Breaks, com várias linhas e quantidade positiva.
+- Fotos locais para rotas, tarefas e desperdício; nada é enviado automaticamente.
+- Relatório Tempos com limites MFY 50s, OEPE 120s, R2P 90s, Delivery 300s e Pronto 90%.
+- Cópia e compartilhamento somente por toque explícito.
+- Dupla checagem com listas vazias para Estoque seco, Câmara de resfriados e Câmara de congelados.
+- Exportação e importação de backup por mesclagem, sem apagar dados existentes.
+- Lixeira para plantões e rotas excluídos.
+- Tema do sistema, claro/escuro, foco visível e movimento reduzido.
+- PWA com manifesto e cache offline do app shell.
 
-As fotos ficam apenas em memória enquanto o app está aberto e não entram no histórico nem no backup. O compartilhamento é sempre iniciado manualmente pelo usuário. O app não impõe um limite fixo ao número de fotos na fila, mas isso não garante que o navegador, a memória do celular ou o WhatsApp aceitem lotes grandes numa única ação. Se o menu nativo não aceitar o lote, a fila permanece e cada foto pode ser baixada individualmente para anexação.
+## Limites conhecidos do beta
 
-## Dados e instalação
+- O navegador decide se câmera, galeria e compartilhamento em lote estão disponíveis.
+- Fotos grandes podem ocupar muito armazenamento local; exporte backups regularmente.
+- Presets editáveis de lançamentos, reordenação por arrastar, lixeira visual completa e mensagens padrão por contexto ainda precisam de uma rodada específica.
+- Não foi testado em aparelho físico nesta sessão.
+- O app não envia feedback automaticamente nem conecta WhatsApp, dashboard ou outro serviço.
 
-Os dados ficam no IndexedDB deste aparelho. O Moto G34 e o iPhone mantêm históricos separados; para transferir dados, exporte e importe o backup. A atualização do banco mantém os registros existentes e aceita arquivos de backup da versão anterior.
+## Teste local
 
-O service worker prepara cache offline após a primeira abertura online em HTTPS. Instale o app pelo navegador compatível. O funcionamento offline, câmera e compartilhamento precisam ser verificados em cada aparelho; compatibilidade pode variar por sistema e navegador.
+Use um servidor local para o service worker:
+
+```powershell
+npx --yes serve .
+```
+
+Abra o endereço local, faça um plantão e teste os botões. Depois desligue a rede do navegador para testar o shell offline.
+
+## Publicação
+
+A publicação no GitHub Pages deve ser feita somente depois de validar o repositório e o deploy. O app não possui backend.

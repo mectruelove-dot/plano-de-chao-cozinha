@@ -1,50 +1,7 @@
-const CACHE_NAME = 'plano-chao-v18-network-first';
-const ASSETS = [
-  './', './index.html', './styles.css', './manifest.webmanifest', './icon.svg',
-  './src/app.js', './src/db.js', './src/data.js', './src/model.js', './src/photos.js', './src/theme.js'
-];
-
-self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
-});
-
-self.addEventListener('message', event => {
-  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
-});
-
-self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(
-    keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))
-  )).then(() => self.clients.claim()));
-});
-
-async function networkFirst(request) {
-  try {
-    const response = await fetch(request);
-    if (response.ok) {
-      const cache = await caches.open(CACHE_NAME);
-      await cache.put(request, response.clone());
-    }
-    return response;
-  } catch {
-    return (await caches.match(request)) || caches.match('./index.html');
-  }
-}
-
-async function staleWhileRevalidate(request) {
-  const cached = await caches.match(request);
-  const update = fetch(request).then(async response => {
-    if (response.ok) {
-      const cache = await caches.open(CACHE_NAME);
-      await cache.put(request, response.clone());
-    }
-    return response;
-  }).catch(() => cached || Response.error());
-  return cached || update;
-}
-
-self.addEventListener('fetch', event => {
-  if (event.request.method !== 'GET' || new URL(event.request.url).origin !== self.location.origin) return;
-  if (event.request.mode === 'navigate') event.respondWith(networkFirst(event.request));
-  else event.respondWith(staleWhileRevalidate(event.request));
-});
+const CACHE='plano-de-chao-v10';
+const SHELL=['./','./index.html','./styles.css','./app.js?v=9','./manifest.webmanifest','./icons/icon.svg','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png'];
+self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL)));self.skipWaiting()});
+self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==CACHE).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
+// Abre do cache na hora e atualiza em segundo plano (funciona sem internet).
+self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET'||new URL(r.url).origin!==location.origin)return;
+e.respondWith(caches.match(r,{ignoreSearch:r.mode==='navigate'}).then(hit=>{const net=fetch(r).then(res=>{if(res.ok){const c=res.clone();caches.open(CACHE).then(x=>x.put(r,c))}return res}).catch(()=>hit||(r.mode==='navigate'?caches.match('./index.html'):Response.error()));return hit||net}))});
