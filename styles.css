@@ -114,3 +114,35 @@ main{padding:12px 14px 24px}
 :root[data-contrast=high][data-theme=dark]{--text:#fff;--muted:#d4e1d9;--line:#8fa99a;--green:#7be0a3;--green-dark:#b6f0cc;--surface:#0b110e;--bg:#000;--surface-2:#18231d}
 @media(prefers-color-scheme:dark){:root[data-contrast=high]:not([data-theme=light]){--text:#fff;--muted:#d4e1d9;--line:#8fa99a;--green:#7be0a3;--green-dark:#b6f0cc;--surface:#0b110e;--bg:#000;--surface-2:#18231d}}
 :root[data-contrast=high] .card,:root[data-contrast=high] .item-box,:root[data-contrast=high] .stat,:root[data-contrast=high] .input,:root[data-contrast=high] .select,:root[data-contrast=high] .chip,:root[data-contrast=high] .button,:root[data-contrast=high] .seg-btn{border-width:2px}
+
+/* ===== v11: fotos, configurações, rodadas, validades ===== */
+.button{gap:8px}.button .ic{width:20px;height:20px}
+.button.danger{color:color-mix(in srgb,var(--red) 70%,var(--text));border-color:color-mix(in srgb,var(--red) 50%,var(--line))}
+.photo-bar .button.danger-soft{color:color-mix(in srgb,var(--red) 70%,var(--text));border-color:color-mix(in srgb,var(--red) 45%,var(--line))}
+.center-row{display:flex;justify-content:center;margin:10px 0 0}.wide-btn{width:100%;max-width:340px}
+.preview-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}.preview-head h2{margin:0}
+.seg-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:10px 4px;min-height:64px}.seg-btn .ic{width:24px;height:24px}.seg-btn span{font-size:.9rem}
+.list-stat,.storage-line{margin:0 0 6px;font-size:.8rem;color:var(--muted)}
+/* rodadas */
+.round-card{width:100%;border:0;text-align:left;color:var(--text);display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;margin-top:6px;min-height:52px;font:inherit;cursor:pointer}
+.round-card small{color:var(--muted)}.round-card:active{transform:scale(.99)}
+.miss,.clear-list{margin:6px 0 12px;padding-left:20px}.miss{max-height:50dvh;overflow:auto}.miss li,.clear-list li{padding:3px 0}
+/* fotos */
+.photo-grid{grid-template-columns:repeat(3,1fr)}
+.photo{position:relative;margin:0;aspect-ratio:1;overflow:hidden;border-radius:12px;background:var(--surface-2)}
+.photo-open{all:unset;display:block;width:100%;height:100%;cursor:pointer}.photo-open:focus-visible{outline:3px solid #e4ab22;outline-offset:-3px}
+.photo img{width:100%;height:100%;object-fit:cover;display:block}
+.photo-del{position:absolute;top:4px;right:4px;width:40px;height:40px;border:0;border-radius:50%;background:#000b;color:#fff;display:grid;place-items:center}.photo-del .ic{width:18px;height:18px}
+.photo figcaption{position:absolute;left:0;right:0;bottom:0;padding:16px 5px 4px;background:linear-gradient(transparent,#000c);color:#fff;font-size:.62rem;line-height:1.2;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:none}
+.photo-big{display:block;width:100%;max-height:62dvh;object-fit:contain;border-radius:12px;background:#000;margin-bottom:10px}
+/* resumo por produto */
+.sum-row{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-top:1px solid var(--line)}.sum-row b{font-size:1.05rem}
+.stat-sub{display:block;margin-top:2px;font-size:.68rem;color:var(--muted)}
+/* validades */
+.ref-box{margin:0 0 8px;padding:6px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}.ref-box summary{min-height:36px;display:flex;align-items:center;font-weight:700;font-size:.86rem}
+.ref-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}.ref-grid label{display:grid;gap:4px;font-size:.76rem;font-weight:700}
+.due-txt{min-height:1em}
+.compact-row.due-bad{background:color-mix(in srgb,#c0392b 14%,var(--surface));border-radius:10px;padding-inline:8px}
+.compact-row.due-soon{background:color-mix(in srgb,#e3a51b 20%,var(--surface));border-radius:10px;padding-inline:8px}
+.compact-row.due-bad .due-txt{color:color-mix(in srgb,var(--red) 65%,var(--text));font-weight:800}.compact-row.due-soon .due-txt{color:var(--text);font-weight:800}
+.notice .button{margin-top:8px}

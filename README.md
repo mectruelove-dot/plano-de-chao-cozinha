@@ -59,3 +59,13 @@ Abra o endereço local, faça um plantão e teste os botões. Depois desligue a 
 ## Publicação
 
 A publicação no GitHub Pages deve ser feita somente depois de validar o repositório e o deploy. O app não possui backend.
+
+## v11
+
+- Tema e contraste mudam na hora (Automático / Claro / Escuro), sem botão Salvar. "Instalar app" em cartão separado.
+- Fotos guardadas no IndexedDB (sem o limite de ~5 MB). Tela Fotos com apagar uma ou todas, baixar e compartilhar.
+- Rodadas por categoria: "Limpar" grava a rodada, zera os checks e apaga as fotos da categoria. Toque na rodada para ver só os itens não marcados.
+- Resumo por produto em Lançar, tela sempre ligada (opcional), aviso de backup antigo.
+- Dupla checagem com datas na linha e destaque de vencidos/próximos, usando a data real de hoje.
+- Tarefas: "Excluir" no lugar de "Arquivar"; tarefas aparecem em todos os plantões.
+- Listas iniciais: Rota hora a hora, Câmaras (congelados/resfriados), nomes "Quadro Validade: ...".

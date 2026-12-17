@@ -88,5 +88,88 @@
     return true;
   }
 
-  global.PlanoSeeds = { apply, routeGroups, stockDryItems };
+  // v11: rota hora a hora, listas das câmaras (dupla checagem) e padrão "Quadro Validade: ..."
+  const hourlyRoute = [
+    'Bacon triturado', 'Molho cheddar', 'Cheddar pouch',
+    'Quadro validades: casquinha', 'Quadro validades: colosso', 'Quadro validades: tortas',
+    'Quadro validade: carnes brancas', 'Quadro validade: carne 10', 'Quadro validade: carne 4',
+    'Quadro validade: ceboleiros', 'Quadro validade: tomate', 'Quadro validade: molhos',
+    'Quadro validade: condimentos', 'Quadro validade: breaks',
+    'Queijos refrigerados', 'Câmara resfriados'
+  ];
+
+  const freezerItems = [
+    'BACON EM TIRAS', 'BOLO', 'CARNE CRISPY', 'CARNE CHICKEN', 'CARNE JR', 'CARNE GRIL',
+    'CARNE NUGGATS', 'CARNE REGULAR', 'CARNE QUARTERÃO', 'CARNE TASTY', 'CARNE PICANHA',
+    'FRITAS', 'PÃO CLUB', 'PÃO BIG', 'PÃO TASTY', 'PÃO CHEDDAR', 'PÃO REGULAR',
+    'TORTA BANANA', 'TORTA MAÇÃ', 'QUEIJO EMPANADO', 'Pão quarteirão', 'pão de Queijo',
+    'cookie chocolate', 'cookie baunilha'
+  ];
+
+  const coolerItems = [
+    'ÁGUA MINERAL 350ML', 'ÁGUA MINERAL 500 ML', 'ALFACE AMERICANA', 'ALFACE CRESPA',
+    'CEBOLA FRESCA', 'DANONE', 'FRUTA FABRICAÇÃO', 'MIX DE BAUNILHA', 'MIX DE CHOCOLATE',
+    'QUEIJO CHEDDAR', 'QUEIJO EMENTAL', 'SUCO LARANJA', 'SUCO UVA', 'SUCO MARACUJÁ',
+    'SUCO ICE TEA LEÃO', 'TOMATE FABRICAÇÃO', 'GOTAS DE CHOCOLATE', 'MOLHO CHEDDAR',
+    'MOLHO CHEDDAR POUCH', 'COCA COLA LATA', 'COCA COLA ZERO LATA'
+  ];
+
+  function normQuadro(name) {
+    const m = /^\s*quadros?\s+(?:de\s+)?validades?\s*:?\s*(.+)$/i.exec(String(name));
+    if (!m) return name;
+    let t = m[1].trim().toLowerCase();
+    t = t.charAt(0).toUpperCase() + t.slice(1);
+    t = t.replace(/\bdessert\b/g, 'Dessert');
+    return 'Quadro Validade: ' + t;
+  }
+
+  function applyV11(state) {
+    state.settings ||= {};
+    if (state.settings.seedV11) return false;
+    state.routes ||= [];
+    state.routeCats ||= [];
+    state.checks ||= {};
+    state.checkCats ||= [];
+
+    const oldName = 'Rota 1h a 1h', hourly = 'Rota hora a hora';
+    const i = state.routeCats.indexOf(oldName);
+    if (i >= 0 && !state.routeCats.includes(hourly)) {
+      state.routeCats[i] = hourly;
+      state.routes.forEach(route => { route.categories = (route.categories || []).map(c => c === oldName ? hourly : c); });
+    }
+    if (!state.routeCats.includes(hourly)) state.routeCats.push(hourly);
+
+    state.routes.forEach(route => { route.name = normQuadro(route.name); });
+    for (const raw of hourlyRoute) {
+      const name = normQuadro(raw);
+      const exists = state.routes.some(route => clean(route.name) === clean(name) && (route.categories || []).includes(hourly));
+      if (!exists) {
+        const slug = clean(name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        state.routes.push({ id: `seed-v11-hora-${slug}`, name, categories: [hourly], checkedBy: [] });
+      }
+    }
+
+    const lists = { 'Câmara de congelados': freezerItems, 'Câmara de resfriados': coolerItems };
+    for (const [category, names] of Object.entries(lists)) {
+      if (!state.checkCats.includes(category)) state.checkCats.push(category);
+      state.checks[category] ||= [];
+      for (const name of names) {
+        if (!state.checks[category].some(item => clean(item.name) === clean(name))) {
+          const slug = `${clean(category)}-${clean(name)}`.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          state.checks[category].push({ id: `seed-v11-check-${slug}`, name, date: '', done: false });
+        }
+      }
+    }
+
+    state.settings.seedV11 = true;
+    return true;
+  }
+
+  function applyAll(state) {
+    const first = apply(state);
+    const second = applyV11(state);
+    return first || second;
+  }
+
+  global.PlanoSeeds = { apply, applyV11, applyAll, normQuadro, routeGroups, stockDryItems, hourlyRoute, freezerItems, coolerItems };
 })(globalThis);
