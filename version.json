@@ -1,9 +1,11 @@
 {
   "app": "Plano de Chão",
-  "version": "0.50.0-beta",
-  "build": "pwa-v50-android",
+  "version": "0.51.0-beta",
+  "build": "pwa-v51-android",
   "language": "pt-BR",
   "notes": [
+    "Menos negrito: títulos, botões e números se destacam; nomes de itens e rótulos ficam mais leves",
+    "Pico: saiu o texto \"Toque de novo na hora marcada para apagar\"",
     "Permissões: Câmera, Notificações, Download e Som no mesmo molde; selo só quando o app sabe o estado de verdade",
     "Dupla checagem: menu de listas igual ao de Rotas e Tarefas; texto do destaque mais claro",
     "Relatórios: período do mês automático (do dia 1 até o dia do plantão), com campos Do dia e Até o dia",
