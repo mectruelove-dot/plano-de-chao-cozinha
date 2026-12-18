@@ -1,0 +1,25 @@
+@font-face{font-family:Letreiro;src:url(fonts/barlow-condensed-700.woff2)format("woff2");font-weight:700;font-style:normal;font-display:swap}
+:root{--bg:#f4f7f4;--surface:#fff;--text:#142018;--muted:#55655d;--line:#d6e2d8;--green:#087443;--green-dark:#07542f;--yellow:#ffc72c;color-scheme:light dark;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1712;--surface:#16211a;--text:#e8f0ea;--muted:#a9b8ae;--line:#2a3a30;--green:#4cc488;--green-dark:#8fe0b5}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);line-height:1.55}
+.sobre{max-width:680px;margin:auto;padding:28px 20px 48px}
+.hero{padding:8px 0 28px}
+.hero-icon{display:block;border-radius:18px}
+.hero-name{margin:14px 0 0;color:var(--green);font-weight:800}
+h1{margin:4px 0 14px;font-family:Letreiro,Inter,sans-serif;font-size:clamp(2.4rem,11vw,3.6rem);line-height:.98;letter-spacing:-.01em}
+.lead{margin:0 0 16px;font-size:1.05rem;max-width:60ch}
+.cta{display:inline-block;padding:14px 22px;border-radius:14px;background:var(--green);color:#fff;font-weight:800;text-decoration:none;min-height:48px}
+.cta:focus-visible{outline:3px solid var(--yellow);outline-offset:3px}
+h2{margin:0 0 10px;font-size:1.1rem}
+.ticket{padding:20px 18px;border:1px solid var(--line);border-radius:18px;background:var(--surface);border-top:6px dashed var(--yellow)}
+.lines{margin:0;padding:0;list-style:none}
+.lines li{display:grid;gap:2px;padding:12px 0;border-top:1px solid var(--line)}
+.lines li:first-child{border-top:0}
+.lines span{color:var(--muted)}
+.tags{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px;padding:0;list-style:none}
+.tags li{display:flex;align-items:center;gap:6px;padding:7px 12px;border:1px solid var(--line);border-radius:99px;background:var(--surface);font-size:.9rem;font-weight:700}
+.promise{margin:0 0 20px;font-size:1.05rem;font-weight:600;max-width:60ch}
+.data{margin-top:28px;padding:18px;border-radius:18px;background:var(--surface);border:1px solid var(--line)}
+.data p{margin:0;color:var(--muted)}
+@media (prefers-color-scheme:dark){.cta{color:#06210f}}

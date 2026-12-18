@@ -8,9 +8,9 @@ assert.equal(manifest.lang, 'pt-BR');
 assert.equal(manifest.display, 'standalone');
 assert.deepEqual(manifest.icons.map(x=>x.sizes), ['192x192','512x512','512x512']);
 const html=await readFile(new URL('index.html',root),'utf8');
-assert.match(html,/data-view="plantao"/);assert.match(html,/seed-data\.js/);assert.match(html,/manifest.webmanifest/);assert.match(html,/brand-mark/);assert.match(html,/app\.js\?v=11/);
+assert.match(html,/data-view="plantao"/);assert.match(html,/seed-data\.js/);assert.match(html,/manifest.webmanifest/);assert.match(html,/brand-mark/);assert.match(html,/app\.js\?v=50/);
 const js=await readFile(new URL('app.js',root),'utf8');
-for(const marker of ['currentShiftId','add-route-batch','add-task-batch','save-log','copy-report','export-backup','import-file','toggle-check','routeCats','taskCats','checkCats','pick-theme','formatDateInput','installPrompt','preset','multiple','navigator.share','download-photos','save-category','edit-category','peak','reportMetrics','weekRange','data-photo-input','save-report','parseDuration','reportLimits','reportSections','Pronto','Sem acesso']) assert.match(js,new RegExp(marker));
+for(const marker of ['currentShiftId','add-route-batch','add-task-batch','save-log','copy-report','export-backup','import-file','toggle-check','routeCats','taskCats','checkCats','pick-theme','formatDateInput','installPrompt','preset','multiple','navigator.share','download-photos','save-category','edit-category','peak','reportMetrics','data-photo-input','save-report','parseDuration','reportLimits','reportSections','Pronto','Sem acesso']) assert.match(js,new RegExp(marker));
 assert.match(js,/\nlet state=load\(\)/);
 assert.doesNotMatch(js,/\\nlet state=load\(\)/);
 const used=new Set([...(js+html).matchAll(/data-action="([a-z-]+)"|btn\('[^']*','([a-z-]+)'|icon\('[^']*','([a-z-]+)'/g)].map(m=>m[1]||m[2]||m[3]));
@@ -18,7 +18,7 @@ for(const act of used) assert.ok(js.includes("a==='"+act+"'"),'Ação sem códig
 const css=await readFile(new URL('styles.css',root),'utf8');
 for(const marker of ['--mcd-red','--mcd-yellow','.compact-row.is-done','prefers-reduced-motion']) assert.match(css,new RegExp(marker.replace(/[.*+?^${}()|[\\]\\]/g,'\\$&')));
 const sw=await readFile(new URL('sw.js',root),'utf8');
-assert.match(sw,/addEventListener\('install'/);assert.match(sw,/addEventListener\('activate'/);assert.match(sw,/addEventListener\('fetch'/);assert.match(sw,/plano-de-chao-v11/);assert.match(sw,/seed-data\.js/);
+assert.match(sw,/addEventListener\('install'/);assert.match(sw,/addEventListener\('activate'/);assert.match(sw,/addEventListener\('fetch'/);assert.match(sw,/plano-de-chao-v50/);assert.match(sw,/seed-data\.js/);
 for(const file of ['styles.css','app.js','seed-data.js','sw.js','icons/icon-192.png','icons/icon-512.png','icons/icon-maskable-512.png','icons/icon.svg']) await readFile(new URL(file,root));
 assert.match(js,/name=\"products-.*?name=\"people-/s,'Produtos devem vir antes de Pessoas no editor do plantão');
 assert.doesNotMatch(js,/Mostrar os 7 dias|Produtos por lote|routeFilter==='Todas'\?'Todos os itens'/,'Remover rótulos e filtro Todas da interface');
@@ -51,7 +51,54 @@ assert.doesNotMatch(js,/a==='save-theme'|a==='archive-task'/,'Sem botão salvar 
 assert.match(js,/Automático/,'Tema deve se chamar Automático');
 const all=seedContext.PlanoSeeds;const fresh={settings:{},routes:[],routeCats:['Rota de Validade','Rota 1h a 1h','Cozinha'],checks:{},checkCats:['Estoque seco','Câmara de resfriados','Câmara de congelados']};
 assert.equal(all.applyAll(fresh),true);assert.equal(all.applyAll(fresh),false,'Listas iniciais só entram uma vez');
-assert.equal(fresh.routes.length,92);assert.equal(fresh.checks['Câmara de congelados'].length,24);assert.equal(fresh.checks['Câmara de resfriados'].length,21);assert.equal(fresh.checks['Estoque seco'].length,52);
+const ck=all.prePeakChecklists,ckTotal=Object.values(ck).reduce((n,l)=>n+l.length,0);assert.equal(fresh.routes.length,92+ckTotal);assert.equal(Object.keys(ck).length,5);assert.ok(Object.keys(ck).every(c=>fresh.routeCats.includes(c)),'Rotas de checklist pré-pico criadas');assert.equal(fresh.checks['Câmara de congelados'].length,24);assert.equal(fresh.checks['Câmara de resfriados'].length,21);assert.equal(fresh.checks['Estoque seco'].length,52);
 assert.ok(fresh.routeCats.includes('Rota hora a hora')&&!fresh.routeCats.includes('Rota 1h a 1h'));
 assert.ok(fresh.routes.every(r=>!/^quadros?\s+(de\s+)?validades?/i.test(r.name)||r.name.startsWith('Quadro Validade: ')),'Todo quadro de validade deve seguir o padrão');
-console.log('PWA, fluxos v11 e listas iniciais: OK');
+// v12: compartilhar fotos
+for(const act of ['share-photos','share-lot']) assert.ok(js.includes("a==='"+act+"'"),'Ação sem código: '+act);
+assert.match(js,/function shareText/,'Mensagem padrão das fotos');assert.match(js,/SHARE_LOT=30/,'Lotes de até 30 fotos');
+assert.match(js,/AbortError/,'Cancelar o envio deve avisar e manter as fotos');assert.match(js,/sharedAt/,'Fotos enviadas ficam marcadas');
+// v13: caixas de editar minimizáveis e atualização mais rápida
+for(const n of ['Editar rotas','Editar tarefas','Editar lançamentos','Editar lista']) assert.ok(js.includes('data-edit="'+n+'"'),'Caixa minimizável: '+n);
+assert.match(js,/openEdits/,'Caixa aberta continua aberta depois de salvar');assert.match(sw,/Rede primeiro/,'Service worker busca a versão nova primeiro');
+// v14: renomear itens
+for(const act of ['rename-item','save-rename']) assert.ok(js.includes("a==='"+act+"'"),'Ação sem código: '+act);
+for(const k of ['route','check','preset']) assert.ok(js.includes('data-kind="'+k+'"'),'Renomear '+k);
+assert.match(js,/name="name" value="'\+esc\(t\.name\)/,'Editar tarefa permite mudar o nome');
+assert.match(js,/shareMsgs/,'Mensagem fixa por área');assert.match(js,/msgField\('Rotas'\)/,'Mensagem editável em Editar rotas');
+{const m=js.match(/function weekPrevBR[^\n]*/);assert.ok(m,'Data da semana -1');const f=new Function(m[0]+';return weekPrevBR')();assert.equal(f('2026-12-14'),'07/12');assert.equal(f('2027-01-03'),'27/12');}
+assert.match(js,/checklist:rotas/,'Tela Check-list');assert.match(js,/data-view="checklist"/,'Check-list no menu Mais');assert.match(js,/function routeCatsHere/,'Rotas e Check-list com categorias separadas');
+assert.match(js,/a==='preset-filter'/,'Filtro de lançamentos em botões');assert.match(js,/defaultsV18/,'Padrões novos para quem já usa');assert.match(js,/'Promoção':\[\]/,'Categoria Promoção');assert.match(js,/taskCats=\['Tarefas'/,'Categoria Tarefas');
+assert.match(js,/function agora\(/,'Painel Agora no Plantão');assert.match(js,/function progLine/,'Barra de progresso');assert.match(js,/navigator\.vibrate/,'Vibração ao marcar');assert.doesNotMatch(js,/icon\('Excluir','delete-route'/,'Sem lixeira na lista de rotas');
+assert.doesNotMatch(js,/style="/,'Sem estilo inline (o CSP bloqueia)');assert.match(js,/<progress class="pbar/,'Barra de progresso nativa');assert.match(js,/now-tiles/,'Painel Agora compacto');
+assert.match(js,/function orderBox/,'Ordenar rotas e check-list');assert.match(js,/a==='move-cat'/,'Ordenar categorias');assert.match(js,/a==='move-item'/,'Ordenar itens');
+assert.match(js,/function stampCanvas/,'Carimbo nas fotos');assert.match(js,/head\('Dados e backup'/,'Tela Dados e backup');assert.match(js,/const TONES=/,'Tons de cor');assert.match(css,/\[data-radius=reto\]/,'Cantos');assert.match(css,/\[data-density=compacta\]/,'Densidade');
+assert.match(js,/function remindTick/,'Lembretes');assert.match(js,/const TOUR=/,'Tour rápido');assert.match(js,/function feedback\(/,'Relatar problema');assert.match(css,/\[data-motion=off\]/,'Desligar animações');assert.match(sw,/notificationclick/,'Toque na notificação abre o app');
+assert.match(html,/styles\.css\?v=50/,'CSS com versão, para não ficar o visual antigo');assert.match(js,/FEEDBACK_WA='5587991180892'/,'Relato vai para o WhatsApp');assert.doesNotMatch(js,/FEEDBACK_REPO|issues\/new/,'Relato sem GitHub (pede conta)');assert.match(js,/amarelo:/,'Tom amarelo');
+assert.match(js,/function undoToast/,'Desfazer');assert.match(js,/start-shift-force/,'Aviso de plantão na mesma data');assert.match(js,/function hourCat/,'Agora conta a rota de hora em hora');assert.match(js,/navigator\.canShare\?\.\(\{files/,'Backup só conta quando salvo');assert.doesNotMatch(js,/preview-box/,'Sem prévia');assert.doesNotMatch(js,/await removePhotos\(ph\)/,'Limpar não apaga fotos');
+assert.match(js,/APP_BUILD=50/,'Número da versão no app bate com o cache');assert.match(js,/function checkUpdate/,'Procurar atualização');assert.match(js,/APP_VERSION='v0\.'\+APP_BUILD/,'Versão no formato v0.N');
+assert.match(js,/remindReport/,'Lembrete do relatório');
+assert.match(js,/isFreshInstall/,'Padrão só em instalação nova');
+assert.doesNotMatch(js,/role="tablist"/,'Filtros com papel de grupo');assert.match(js,/aria-pressed/,'Filtro selecionado anunciado');
+assert.match(js,/class=\\?"cat-pick/,'Categoria em caixa que abre');assert.match(js,/function nice\(/,'Nomes em maiúsculas mais legíveis');
+assert.match(html,/cx="19" cy="12"/,'Mais com três pontinhos');
+assert.match(css,/@font-face{font-family:Letreiro/,'Fonte de letreiro local');assert.match(sw,/barlow-condensed-700.woff2/,'Fonte no cache offline');
+assert.match(js,/dataset\.pqi!==undefined/,'Quantidade digitada no Lançar conta');assert.match(js,/d\.category!==old/,'Salvar o mesmo nome não apaga a categoria');assert.match(js,/type==='check'\?state\.checkCats:Object\.keys/,'Categorias certas na Dupla checagem');assert.match(js,/function cleanItems/,'Backup importado é limpo');assert.match(js,/recuperar-/,'Cópia dos dados danificados');assert.match(sw,/version\.json'\)\)return/,'version.json fora do cache');
+assert.doesNotMatch(js,/function (logPresets|pendLogs|progressRoutes|progressTasks|weekRange)\(|a==='save-preset'|a==='use-preset'/,'Sem código morto');
+// v50: +0,9 KB para Aparência compacta e linhas de Permissões
+assert.ok(css.length<47500,'CSS enxuto');assert.doesNotMatch(css,/\.(preview-box|share-box|week-strip|now-list)\b/,'Sem estilos de telas que não existem mais');
+assert.doesNotMatch(js,/Salvar presets|Excluir preset|Nenhum preset|preset\(s\)|Presets salvos/,'Sem a palavra preset na tela');assert.doesNotMatch(js,/Mensagem pronta para compartilhar|Arquivo inválido'/,'Avisos claros');
+assert.match(js,/catch\{\}document\.querySelector\('#app'\)\.classList\.remove\('view-enter'\)/,'Animação de tela só ao trocar de tela');assert.match(css,/edit-box\.opening/,'Caixa Editar anima só ao abrir');
+assert.match(seedSource,/cleanCache\.get\(key\)/,'Lista inicial guarda os nomes já normalizados (primeira abertura rápida)');
+assert.match(js,/class="check-hit"/,'Área de toque de 44 px para marcar');assert.match(css,/\.summary-head\{font-size:\.72rem\}/,'Cabeçalho do Resumo legível');
+assert.doesNotMatch(js,/function missionCard/,'Quadro de missão retirado a pedido');assert.match(js,/'trash','missions'/,'Backup leva a missão');
+assert.match(js,/a==='move-task'/,'Ordenar tarefas');assert.match(js,/a==='move-task-cat'/,'Ordenar categorias de tarefas');
+assert.match(js,/function buzz\(p\)\{if\(state\.settings\.haptics===false/,'Vibração com liga/desliga');assert.match(js,/a==='test-haptics'/,'Testar vibração');assert.match(js,/renotify:true,vibrate:/,'Aviso vibra pelo Android');
+assert.match(js,/function doneCard\(lab,ctx\)/,'Aviso de lista completa');assert.doesNotMatch(js,/order-bar/,'Ordenar na barra de progresso');
+assert.match(js,/function dragTo\(cy\)/,'Arrastar para ordenar');assert.match(js,/class="drag-h"/,'Alça de arrastar');
+assert.deepEqual(manifest.shortcuts.map(x=>x.url),['./?go=foto','./?go=rotas','./?go=lancamentos'],'Atalhos Foto, Rotas, Lançar');assert.equal(manifest.share_target.method,'POST','Receber fotos da galeria');assert.match(sw,/share-target'\)\)return/,'SW recebe fotos compartilhadas');assert.match(sw,/x!=='plano-share'/,'Fotos recebidas não somem ao atualizar');assert.match(sw,/sobre\.html/,'Página Sobre offline');
+assert.match(js,/function logError\(/,'Registro de erros');assert.match(js,/Erros recentes/,'Erros vão no Relatar problema');assert.match(js,/function taskRows\(/,'Tarefas com horário');assert.match(js,/class="chk-time"/,'Hora em cada check');assert.match(js,/function shareHistory\(/,'Histórico de envios');assert.match(js,/id="persist-state"/,'Selo de dados protegidos');assert.match(js,/getHours\(\)\+19\)%24/,'Pico depois da meia-noite');assert.match(js,/undoAfter/,'Desfazer não apaga mudanças novas');assert.match(js,/'Sem categoria'/,'Itens sem categoria aparecem');
+assert.deepEqual(manifest.shortcuts.map(x=>x.icons[0].src),['icons/atalho-foto.png','icons/atalho-rotas.png','icons/atalho-lancar.png'],'Ícone próprio em cada atalho');assert.match(sw,/atalho-foto\.png/,'Ícones dos atalhos offline');
+assert.match(js,/class=\"mais-group\"/,'Mais em grupos');assert.match(js,/Notificações e lembretes/,'Lembretes com título claro');assert.match(js,/15 minutos antes do pico/,'Pico com 15 min');assert.match(js,/remindHourlyMin/,'Minuto da rota da hora');assert.match(js,/appinstalled/,'Aviso depois de instalar');assert.match(js,/function permRows/,'Permissões');assert.match(js,/wipe-do/,'Apagar dados com confirmação');assert.match(js,/function timePicker/,'Seletor de horário');assert.match(js,/same\.times=/,'Envios repetidos somam');assert.match(js,/class=\"done-sheet/,'Painel Tudo feito embaixo');assert.doesNotMatch(js,/'<span>Limpar<\/span>'/,'Limpar virou Salvar');
+{const sobre=await readFile(new URL('./sobre.html',import.meta.url),'utf8');assert.equal((sobre.match(/class="cta"/g)||[]).length,1,'Sobre com um só Abrir o app');assert.doesNotMatch(sobre,/Rota feita|check-list/i,'Sobre sem a frase final e sem Check-lists (em teste)');assert.match(sobre,/O que ele faz no turno/);assert.ok(manifest.share_target.params.files[0].accept.includes('.txt'),'Backup .txt pelo Compartilhar')}
+console.log('PWA, fluxos v50 e listas iniciais: OK');
