@@ -85,7 +85,8 @@ assert.match(html,/cx="19" cy="12"/,'Mais com três pontinhos');
 assert.match(css,/@font-face{font-family:Letreiro/,'Fonte de letreiro local');assert.match(sw,/barlow-condensed-700.woff2/,'Fonte no cache offline');
 assert.match(js,/dataset\.pqi!==undefined/,'Quantidade digitada no Lançar conta');assert.match(js,/d\.category!==old/,'Salvar o mesmo nome não apaga a categoria');assert.match(js,/type==='check'\?state\.checkCats:Object\.keys/,'Categorias certas na Dupla checagem');assert.match(js,/function cleanItems/,'Backup importado é limpo');assert.match(js,/recuperar-/,'Cópia dos dados danificados');assert.match(sw,/version\.json'\)\)return/,'version.json fora do cache');
 assert.doesNotMatch(js,/function (logPresets|pendLogs|progressRoutes|progressTasks|weekRange)\(|a==='save-preset'|a==='use-preset'/,'Sem código morto');
-assert.ok(css.length<47500,'CSS enxuto');// v50: +0,9 KB para Aparência compacta e linhas de Permissõesassert.doesNotMatch(css,/\.(preview-box|share-box|week-strip|now-list)\b/,'Sem estilos de telas que não existem mais');
+// v50: +0,9 KB para Aparência compacta e linhas de Permissões
+assert.ok(css.length<47500,'CSS enxuto');assert.doesNotMatch(css,/\.(preview-box|share-box|week-strip|now-list)\b/,'Sem estilos de telas que não existem mais');
 assert.doesNotMatch(js,/Salvar presets|Excluir preset|Nenhum preset|preset\(s\)|Presets salvos/,'Sem a palavra preset na tela');assert.doesNotMatch(js,/Mensagem pronta para compartilhar|Arquivo inválido'/,'Avisos claros');
 assert.match(js,/catch\{\}document\.querySelector\('#app'\)\.classList\.remove\('view-enter'\)/,'Animação de tela só ao trocar de tela');assert.match(css,/edit-box\.opening/,'Caixa Editar anima só ao abrir');
 assert.match(seedSource,/cleanCache\.get\(key\)/,'Lista inicial guarda os nomes já normalizados (primeira abertura rápida)');
