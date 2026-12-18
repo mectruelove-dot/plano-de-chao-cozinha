@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node test-pwa.mjs"
+    "test": "node test-pwa.mjs",
+    "test:e2e": "node test-e2e.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.50.0"
   }
 }

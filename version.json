@@ -1,6 +1,14 @@
 {
   "app": "Plano de Chão",
-  "version": "0.11.0-beta",
-  "build": "pwa-v11-android",
-  "language": "pt-BR"
+  "version": "0.50.0-beta",
+  "build": "pwa-v50-android",
+  "language": "pt-BR",
+  "notes": [
+    "Permissões: Câmera, Notificações, Download e Som no mesmo molde; selo só quando o app sabe o estado de verdade",
+    "Dupla checagem: menu de listas igual ao de Rotas e Tarefas; texto do destaque mais claro",
+    "Relatórios: período do mês automático (do dia 1 até o dia do plantão), com campos Do dia e Até o dia",
+    "Aparência mais compacta",
+    "Botões de teste à direita; minuto dos lembretes junto da chave; a chave nunca cobre o texto",
+    "Backup: abrir direto do WhatsApp pelo Compartilhar e restaurar depois de confirmar"
+  ]
 }
