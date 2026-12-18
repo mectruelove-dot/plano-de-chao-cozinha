@@ -406,3 +406,6 @@ Correções pedidas pelos prints de 18/12 (segunda rodada):
 
 - **Menos negrito**: títulos, botões, números e a categoria escolhida continuam fortes; nomes de itens, rótulos e opções não escolhidas ficam mais leves, para o olho achar primeiro o que importa.
 - **Pico**: saiu o texto "Toque de novo na hora marcada para apagar".
+- **Relatório do mês**: vai até o dia anterior ao plantão (24 h fechadas). As caixas já vêm com 1 e esse dia.
+- **Informações**: novo nome de Indicadores comerciais; "Salvar G.P. e G.A." numa linha só.
+- **Plantão**: saiu o atalho do Check-list no Agora (o Check-list está só em teste e continua em Mais).

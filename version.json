@@ -4,6 +4,9 @@
   "build": "pwa-v51-android",
   "language": "pt-BR",
   "notes": [
+    "Relatório do mês: até o dia anterior (24 h fechadas), com as caixas já preenchidas",
+    "Indicadores comerciais agora se chama Informações; Salvar G.P. e G.A. numa linha só",
+    "Plantão: saiu o atalho do Check-list (está só em teste)",
     "Menos negrito: títulos, botões e números se destacam; nomes de itens e rótulos ficam mais leves",
     "Pico: saiu o texto \"Toque de novo na hora marcada para apagar\"",
     "Permissões: Câmera, Notificações, Download e Som no mesmo molde; selo só quando o app sabe o estado de verdade",
