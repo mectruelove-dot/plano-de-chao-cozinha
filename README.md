@@ -409,3 +409,4 @@ Correções pedidas pelos prints de 18/12 (segunda rodada):
 - **Relatório do mês**: vai até o dia anterior ao plantão (24 h fechadas). As caixas já vêm com 1 e esse dia.
 - **Informações**: novo nome de Indicadores comerciais; "Salvar G.P. e G.A." numa linha só.
 - **Plantão**: saiu o atalho do Check-list no Agora (o Check-list está só em teste e continua em Mais).
+- **Tarefas**: ao compartilhar, a mensagem leva o nome da última tarefa marcada (e a rodada, quando tem mais de uma).

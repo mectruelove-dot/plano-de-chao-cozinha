@@ -4,6 +4,7 @@
   "build": "pwa-v51-android",
   "language": "pt-BR",
   "notes": [
+    "Tarefas: a foto vai com o nome da última tarefa marcada",
     "Relatório do mês: até o dia anterior (24 h fechadas), com as caixas já preenchidas",
     "Indicadores comerciais agora se chama Informações; Salvar G.P. e G.A. numa linha só",
     "Plantão: saiu o atalho do Check-list (está só em teste)",
