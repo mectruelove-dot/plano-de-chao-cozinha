@@ -66,7 +66,7 @@ console.log('Testes de uso (360 x 780):');
 
 await test('Abrir o plantão mostra a data, o Agora e o Resumo', async page => {
   await page.locator('.hero h2').waitFor();
-  assert.equal(await page.locator('.now-tile').count(), 4);
+  assert.equal(await page.locator('.now-tile').count(), 3, 'sem atalho do Check-list (em teste)');
   assert.ok(await page.locator('text=Resumo da operação').isVisible());
 });
 
@@ -642,14 +642,14 @@ await test('Backup pelo Compartilhar: Agora não deixa tudo como está; arquivo 
   assert.equal(await page.locator('.modal').count(), 0);
 });
 
-await test('Relatório do mês: período automático até o dia do plantão; o 1 a 13 antigo sai', async page => {
+await test('Relatório do mês: período automático até o dia anterior ao plantão (24 h fechadas); o 1 a 13 antigo sai', async page => {
   await page.evaluate(() => { localStorage.setItem('plano-de-chao:data:v6', JSON.stringify({ ...JSON.parse(localStorage.getItem('plano-de-chao:data:v6')), reportMonth: { start: '1', end: '13' }, settings: { ...state.settings, monthAutoV50: undefined } })); });
   await page.reload();
   await more(page, 'relatorios');
-  const day = String(+(await data(page)).shifts.at(-1).date.slice(8, 10));
+  const day = await page.evaluate(d => { const y = new Date(d + 'T12:00:00'); y.setDate(y.getDate() - 1); return String(y.getDate()); }, (await data(page)).shifts.at(-1).date);
   assert.deepEqual(await page.evaluate(() => state.reportMonth), { start: '', end: '' }, 'padrão antigo virou automático');
   await page.locator('details.rb-month summary').click();
-  assert.equal(await page.locator('[data-month="end"]').getAttribute('placeholder'), day);
+  assert.equal(await page.locator('[data-month="end"]').inputValue(), day, 'caixa já vem preenchida');assert.equal(await page.locator('[data-month="start"]').inputValue(), '1');
   await page.locator('details.rb-month [data-report-section]').check();
   await page.locator('details.rb-month [data-report-key="MFY"]').fill('49');
   assert.match(await page.locator('#report-preview').textContent(), new RegExp('do mês 1 a ' + day + '\\*'));
