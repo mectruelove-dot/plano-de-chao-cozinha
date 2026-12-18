@@ -64,6 +64,14 @@ async function test(name, fn) {
 
 console.log('Testes de uso (360 x 780):');
 
+await test('Tarefas: a mensagem do Compartilhar é a da última tarefa marcada', async page => {
+  await nav(page, 'tarefas');
+  const first = page.locator('[data-action="toggle-task"]').first();
+  const name = (await first.getAttribute('aria-label')).replace(/ \d\d:\d\d$/, '');
+  await first.check();
+  assert.ok((await page.evaluate(() => savedMsg('Tarefas'))).startsWith(name));
+});
+
 await test('Abrir o plantão mostra a data, o Agora e o Resumo', async page => {
   await page.locator('.hero h2').waitFor();
   assert.equal(await page.locator('.now-tile').count(), 3, 'sem atalho do Check-list (em teste)');
