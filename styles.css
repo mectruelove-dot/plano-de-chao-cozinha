@@ -632,3 +632,5 @@ a.quick{color:var(--text);text-decoration:none}
 .set-box .tone-row{grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:4px;gap:5px}
 .set-box .tone-dot{position:relative;place-content:center;min-height:44px;padding:4px}
 .set-box .tone-dot span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.name-btn b,.preset-row b,.row-main b{font-weight:500}
+.filter-grid .chip:not(.is-active),.summary-head b,.rb-include,.report-grid label,.ref-grid label,.cat-pick>summary small,.now-tile small,.progline small{font-weight:600}

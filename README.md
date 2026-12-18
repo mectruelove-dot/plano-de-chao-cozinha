@@ -401,3 +401,8 @@ Correções pedidas pelos prints de 18/12 (segunda rodada):
 - **Notificações e lembretes**: a chave nunca cobre o texto; "Avisar no minuto" fica logo abaixo da sua chave. Testar vibração e Testar aviso ficam à direita.
 - **Backup pelo Compartilhar**: no WhatsApp, segure o arquivo do backup › Compartilhar › Plano de Chão. O app mostra de quando é o backup e só junta depois de tocar em Restaurar. Não apaga nada.
 - **Sobre o app**: página nova no estilo landing page, com um só botão "Abrir o app".
+
+## v0.51
+
+- **Menos negrito**: títulos, botões, números e a categoria escolhida continuam fortes; nomes de itens, rótulos e opções não escolhidas ficam mais leves, para o olho achar primeiro o que importa.
+- **Pico**: saiu o texto "Toque de novo na hora marcada para apagar".
