@@ -1,7 +1,7 @@
 {
   "app": "Plano de Chão",
-  "version": "0.51.0-beta",
-  "build": "pwa-v51-android",
+  "version": "0.52.0-beta",
+  "build": "pwa-v52-android",
   "language": "pt-BR",
   "notes": [
     "Tarefas: a foto vai com o nome da última tarefa marcada",

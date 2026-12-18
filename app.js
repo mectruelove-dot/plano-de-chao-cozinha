@@ -132,7 +132,7 @@ function updBox(){return '<section class="section card upd-card" aria-label="Atu
 function modal(title,body){history.pushState({m:1},'');setTimeout(hydratePhotos,0);document.querySelector('#modal-root').innerHTML='<div class="modal-backdrop"><div class="modal"><div class="modal-head"><h2>'+title+'</h2><button type="button" class="modal-close" data-action="close" aria-label="Fechar">X</button></div>'+body+'</div></div>'}
 function categories(form){return [...form.querySelectorAll('input[name="categories"]:checked')].map(x=>x.value)}
 function addBatchInputs(id,name){const box=document.querySelector('#'+id);if(box)box.insertAdjacentHTML('beforeend','<input class="input" name="'+name+'" placeholder="Nome do item">')}
-const APP_BUILD=51,APP_VERSION='v0.'+APP_BUILD;
+const APP_BUILD=52,APP_VERSION='v0.'+APP_BUILD;
 let presetQty={},camStream=null,camCtx='Geral',camCat='',camN=0,sumMode='todos',wl=null,persistAsked=false;
 const crewNow=()=>{const sh=shift();return sh?(state.reportPeopleByShift?.[sh.id]||{gp:'',ga:''}):{gp:state.reportPeople.gp,ga:state.reportPeople.ga}};
 const fcat=(f,list)=>list.includes(f)?f:list[0];
